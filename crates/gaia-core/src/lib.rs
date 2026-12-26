@@ -45,6 +45,9 @@ impl World {
         if !w.start.valid()
             || w.tiles.iter().any(|e| {
                 !e.center.valid()
+                    || !e.bounds.valid()
+                    || e.radius <= 0.
+                    || e.error < 0.
                     || e.id.is_empty()
                     || !e
                         .id
@@ -156,8 +159,12 @@ impl Tile {
         if !(1..=1024).contains(&t.cells)
             || t.heights.len() != (t.cells + 1).pow(2)
             || !t.center.valid()
+            || !t.bounds.valid()
+            || t.heights.iter().flatten().any(|h| !h.is_finite())
             || t.features.iter().any(|f| {
                 f.path.iter().any(|p| !p.valid())
+                    || f.height.is_some_and(|h| !h.is_finite())
+                    || !f.roof.len().is_multiple_of(3)
                     || f.roof.iter().any(|i| *i as usize >= f.path.len())
             })
         {
@@ -178,6 +185,7 @@ impl Tile {
                     f.id.capacity()
                         + f.source.capacity()
                         + f.name.capacity()
+                        + f.height_source.capacity()
                         + f.path.capacity() * std::mem::size_of::<Geo>()
                         + f.roof.capacity() * 4
                         + f.visuals.capacity() * std::mem::size_of::<Visual>()
@@ -267,7 +275,13 @@ impl Tile {
         let b = self.bounds;
         Geo::new(
             b.north - (b.north - b.south) * y as f64 / self.cells as f64,
-            b.west + (b.east - b.west).rem_euclid(360.) * x as f64 / self.cells as f64,
+            b.west
+                + if b.east > b.west {
+                    b.east - b.west
+                } else {
+                    360. + b.east - b.west
+                } * x as f64
+                    / self.cells as f64,
             h,
         )
     }

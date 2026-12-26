@@ -96,7 +96,7 @@ impl Geo {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bounds {
     pub west: f64,
     pub south: f64,
@@ -104,7 +104,19 @@ pub struct Bounds {
     pub north: f64,
 }
 impl Bounds {
+    pub fn valid(self) -> bool {
+        self.west.abs() <= 180.
+            && self.east.abs() <= 180.
+            && self.west != self.east
+            && self.south >= -90.
+            && self.north <= 90.
+            && self.north > self.south
+            && self.west - self.east < 360.
+    }
     pub fn uv(self, p: Geo) -> Option<[f64; 2]> {
+        if !self.valid() || !p.valid() {
+            return None;
+        }
         let mut dx = (p.lon - self.west).rem_euclid(360.);
         if dx > 360. - 1e-10 {
             dx = 0.;

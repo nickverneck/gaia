@@ -1,0 +1,9 @@
+[package]
+name = "gaia-okeanous"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gaia-core = {path = "../gaia-core"}
+okeanous = {path = "../../../okeanous/crates/okeanous", features = ["coastal"]}

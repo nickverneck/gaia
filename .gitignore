@@ -3,3 +3,6 @@
 /assets/world
 *.log
 __pycache__/
+
+/tools/import/target
+/.ruff_cache

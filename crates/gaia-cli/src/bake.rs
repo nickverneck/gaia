@@ -193,8 +193,7 @@ impl Raw {
 
 fn publish(dir: &Path, id: String, tile: &Tile) -> Result<Entry> {
     let mut encoder = GzEncoder::new(vec![], Compression::fast());
-    serde_json::to_writer(&mut encoder, &tile)?;
-    encoder.flush()?;
+    encoder.write_all(&serde_json::to_vec(tile)?)?;
     let data = encoder.finish()?;
     let file = dir.join(format!("{id}.json.gz"));
     if fs::read(&file).ok().as_ref() != Some(&data) {

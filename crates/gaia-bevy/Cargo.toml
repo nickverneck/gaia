@@ -1,0 +1,23 @@
+[package]
+name = "gaia-bevy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "gaia-bevy"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = ["bevy_pbr", "png", "bevy_gltf"] }
+bevy_wxr = { git = "https://github.com/nickverneck/bevy_oxr.git", rev = "890e5faafc80789cfa264511290ce2c6eb981717" }
+okeanous = { path = "../../../okeanous/crates/okeanous" }
+okeanous-bevy = { path = "../../../okeanous/crates/okeanous-bevy" }
+gaia-core = { path = "../gaia-core" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = ["bevy_log", "bevy_winit", "x11", "multi_threaded"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "=0.2.130"

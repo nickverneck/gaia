@@ -455,6 +455,7 @@ impl StagedRegion {
             tiles.iter().map(|t| t.bytes).sum::<usize>()
         );
         let world = World {
+            parents: vec![],
             tiles,
             start,
             sources,

@@ -12,6 +12,15 @@ fn viewer() -> GaiaPlugin {
     if let Ok(dir) = std::env::var("GAIA_DIRECTORY") {
         config.directory = dir;
     }
+    #[cfg(target_arch = "wasm32")]
+    if js_sys::Reflect::get(&js_sys::global(), &"gaia_directory".into())
+        .ok()
+        .and_then(|v| v.as_string())
+        .as_deref()
+        == Some("southeast")
+    {
+        config.directory = "southeast".into();
+    }
     let l = &mut config.layers;
     for (name, flag) in [
         ("imagery", &mut l.imagery),
@@ -251,6 +260,22 @@ fn navigate(
         flight.yaw = -0.26;
         flight.pitch = -0.09;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let east = std::env::var_os("GAIA_EAST").is_some() && obs.is_added();
+    #[cfg(target_arch = "wasm32")]
+    let east = false;
+    if (pressed(Digit5) || east)
+        && terrain
+            .world()
+            .unwrap()
+            .tiles
+            .iter()
+            .any(|e| e.bounds.east > -157.68)
+    {
+        obs.position = Geo::new(21.261, -157.681, 415.);
+        flight.yaw = 0.47;
+        flight.pitch = -0.39;
+    }
     if pressed(Digit3) {
         obs.position = Geo::new(21.266, -157.835, 230.);
         flight.yaw = -0.85;
@@ -407,6 +432,7 @@ fn capture(
             sample[94],
             sample[98]
         );
+        println!("{} resident mesh batches", terrain.resident_batches());
         for diag in diagnostics
             .iter()
             .filter(|d| d.path().as_str().contains("elapsed_"))

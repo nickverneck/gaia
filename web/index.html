@@ -19,7 +19,7 @@ a{color:inherit}
 </header>
 <canvas width="960" height="540"></canvas>
 <footer>
-WASD move · arrows look · QE altitude · Shift fast · 1–4 teleport · Space sea level · L detail
+WASD move · arrows look · QE altitude · Shift fast · 1–4 teleport · 5 southeast (extended package) · Space sea level · L detail
 <a href="https://www.openstreetmap.org/copyright">OSM licensing</a>
 <a href="assets/world/index.json">Sources</a>
 <details>
@@ -32,6 +32,7 @@ import init from "./pkg/gaia_bevy.js";
 import {startXR} from "./pkg/xr/runtime.js";
 const params = new URLSearchParams(location.search);
 for (const [key,value] of params) window["gaia_"+key]=value;
+if(params.get("directory")==="southeast")document.querySelector('a[href="assets/world/index.json"]').href="assets/southeast/index.json";
 if (params.has("iwer") && ["localhost","127.0.0.1"].includes(location.hostname)) {
     if (await navigator.xr?.isSessionSupported("immersive-vr"))
         throw Error("Remove ?iwer when a real XR runtime is available");
@@ -51,7 +52,12 @@ addEventListener("blur",()=>window.gaiaKeys={});
 const geo=document.querySelector("#geo");
 setInterval(()=>{if(window.gaiaStatus)geo.textContent=gaiaStatus;
     if(window.gaiaCredits)document.querySelector("#credits").textContent=gaiaCredits;},200);
-await startXR({init,enter:document.querySelector("#enter"),leave:document.querySelector("#exit"),
+const initialize = async () => {
+    const exports=await init();
+    window.gaiaMemoryBytes=()=>exports.memory.buffer.byteLength;
+    return exports;
+};
+await startXR({init:initialize,enter:document.querySelector("#enter"),leave:document.querySelector("#exit"),
                debug:params.has("iwer"),scale:params.get("scale")||0.6});
 </script>
 </html>

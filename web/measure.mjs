@@ -8,6 +8,7 @@ const browser = await chromium.launch({
 });
 try {
   const page=await browser.newPage({viewport:{width:1180,height:780}});
+  await page.addInitScript(()=>performance.setResourceTimingBufferSize(4096));
   page.setDefaultTimeout(120000);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
@@ -37,6 +38,7 @@ try {
       gaiaKeys.KeyD=gaiaKeys.ShiftLeft=false;
       const files=performance.getEntriesByType("resource").filter(r=>r.name.includes("/world/"));
       return {renderer,ready,idle,moving,position:gaiaStatus,files:files.length,
+        dds:files.filter(r=>r.name.endsWith(".dds")).length,wasmBytes:window.gaiaMemoryBytes?.(),
         transfer:files.reduce((s,r)=>s+r.transferSize,0),jsHeap:performance.memory.usedJSHeapSize};
     }));
   }

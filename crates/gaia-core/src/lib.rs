@@ -40,6 +40,9 @@ pub trait GeographicProvider {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct World {
+    /// Optional groups of up to four leaf indices with a coarse visual preview.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<Vec<usize>>,
     pub tiles: Vec<Entry>,
     pub start: Geo,
     pub sources: Vec<Source>,
@@ -48,6 +51,15 @@ pub struct World {
 impl World {
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let w: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let mut covered = vec![false; w.tiles.len()];
+        if w.parents.iter().any(|g| {
+            g.is_empty()
+                || g.len() > 4
+                || g.iter()
+                    .any(|&i| i >= covered.len() || std::mem::replace(&mut covered[i], true))
+        }) {
+            return Err("invalid or duplicate preview membership".into());
+        }
         if !w.start.valid()
             || w.tiles.iter().any(|e| {
                 !e.center.valid()

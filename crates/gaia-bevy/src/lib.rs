@@ -11,6 +11,7 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
+mod parents;
 mod surface;
 use bevy::render::{renderer::RenderDevice, settings::WgpuFeatures};
 use gaia_core::{Geo, Geometry, Kind, MeshOptions, Shoreline, Tile, World as Atlas};
@@ -116,6 +117,7 @@ struct Prepared {
 type Job<T> = Task<Result<T, String>>;
 #[derive(Resource, Default)]
 pub struct Terrain {
+    parents: parents::Parents,
     loading: Option<Job<(Atlas, BTreeSet<usize>)>>,
     corrected: BTreeSet<usize>,
     atlas: Option<Atlas>,
@@ -154,19 +156,28 @@ impl Terrain {
             datum,
         )
     }
+    pub fn resident_batches(&self) -> usize {
+        self.loaded
+            .values()
+            .map(|c| c.entities.len())
+            .sum::<usize>()
+            + self.parents.parts()
+    }
     pub fn tile_count(&self) -> usize {
         self.loaded.len()
     }
     pub fn in_flight(&self) -> usize {
-        self.jobs.len()
+        self.jobs.len() + self.parents.pending()
     }
     pub fn triangles(&self) -> usize {
-        self.loaded.values().map(|c| c.triangles).sum()
+        self.loaded.values().map(|c| c.triangles).sum::<usize>() + self.parents.triangles()
     }
     pub fn resident(&self) -> (usize, usize) {
         self.loaded
             .values()
-            .fold((0, 0), |(cpu, gpu), c| (cpu + c.cpu, gpu + c.gpu))
+            .fold(self.parents.resident(), |(cpu, gpu), c| {
+                (cpu + c.cpu, gpu + c.gpu)
+            })
     }
 }
 
@@ -244,6 +255,7 @@ fn finish_index(mut commands: Commands, mut terrain: ResMut<Terrain>) {
     match result {
         Ok((index, changed)) => {
             terrain.corrected = changed;
+            terrain.parents.init(&index);
             let p = index.start;
             commands.insert_resource(Observer {
                 position: p,
@@ -391,6 +403,7 @@ fn stream(
     let Terrain {
         atlas,
         spatial,
+        parents,
         corrected,
         requests,
         cache_hits,
@@ -446,7 +459,8 @@ fn stream(
         |id, visible, distance| priority.push((id, !visible, distance)),
     );
     priority.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)).then(a.0.cmp(&b.0)));
-    priority.truncate(config.max_tiles);
+    let all = &priority;
+    let priority = &all[..all.len().min(config.max_tiles)];
     // Dropping the Bevy task cancels further processing. A fetch already
     // submitted to the browser may still complete at the transport layer.
     jobs.retain(|k, _| priority.iter().any(|p| p.0 == *k));
@@ -454,7 +468,7 @@ fn stream(
     let mut cpu = 0;
     let mut gpu = 0;
     let mut admitted = Vec::new();
-    for (id, hidden, _) in priority {
+    for &(id, hidden, _) in priority {
         let e = &index.tiles[id];
         *requests += 1;
         *cache_hits += u64::from(loaded.contains_key(&id));
@@ -523,7 +537,7 @@ fn stream(
         }
         let old = loaded.get(&id);
         let step = e.lod(observer.position, old.map_or(1, |c| c.step), pixels);
-        if jobs.len() >= if cfg!(target_arch = "wasm32") { 1 } else { 3 }
+        if jobs.len() >= if cfg!(target_arch = "wasm32") { 2 } else { 3 }
             || jobs.contains_key(&id)
             || retry.contains_key(&id)
             || old.is_some_and(|c| c.step == step && c.debug == observer.debug_lod)
@@ -562,17 +576,28 @@ fn stream(
                     },
                 };
                 let shore = shore.unwrap_or_else(|| Arc::new(Shoreline::new(&tile, 0.)));
-                let photo = if fetch_photo && tile.heights.iter().flatten().any(|h| *h >= 0.) {
-                    let (image, n) = surface::photo(&server, &image_path, bc1).await;
-                    transferred += n;
-                    image
-                } else {
-                    None
-                };
-                if fetch_mask
-                    && tile.heights.iter().flatten().any(|h| *h > 0.5)
-                    && let Ok(bytes) = read(&server, &format!("{image_path}.ndvi.raw")).await
-                {
+                // Overlap independent HTTP reads. The browser still executes decode
+                // work on its main thread, so keep the job count small there.
+                let (image, mask) = bevy::tasks::futures_lite::future::zip(
+                    async {
+                        if fetch_photo && tile.heights.iter().flatten().any(|h| *h >= 0.) {
+                            surface::photo(&server, &image_path, bc1).await
+                        } else {
+                            (None, 0)
+                        }
+                    },
+                    async {
+                        if fetch_mask && tile.heights.iter().flatten().any(|h| *h > 0.5) {
+                            read(&server, &format!("{image_path}.ndvi.raw")).await.ok()
+                        } else {
+                            None
+                        }
+                    },
+                )
+                .await;
+                let (photo, n) = image;
+                transferred += n;
+                if let Some(bytes) = mask {
                     transferred += bytes.len();
                     if bytes.len() == 4096 {
                         ndvi = Some(Arc::from(bytes));
@@ -611,5 +636,25 @@ fn stream(
     *evictions += expired.len() as u64;
     for id in expired {
         remove(&mut commands, loaded, id)
+    }
+
+    if layers.advanced && !index.parents.is_empty() {
+        let before = parents.transferred;
+        parents.update(
+            index,
+            &server,
+            &config,
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            &observer,
+            all,
+            loaded,
+            corrected,
+            config.cpu_bytes - cpu,
+            config.gpu_bytes - gpu,
+            time.elapsed_secs_f64(),
+        );
+        *bytes_read += parents.transferred - before;
     }
 }

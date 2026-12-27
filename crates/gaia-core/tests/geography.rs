@@ -201,3 +201,33 @@ fn hierarchy_matches_flat_culling_across_dateline() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn photo_uv_and_stable_facade_leave_source_geometry_intact() {
+    let t = fixture();
+    let opt = MeshOptions {
+        drape: true,
+        facades: true,
+        show_all: true,
+        ..Default::default()
+    };
+    let rendered = t.render_meshes(1, opt);
+    let base = t.meshes(1);
+    let ground = &rendered[0];
+    assert_eq!(ground.positions, base[0].positions);
+    for (x, y) in [(0, 0), (8, 0), (8, 8), (0, 8)] {
+        let geo = Geo::new(0.01 - y as f64 / 800., x as f64 / 800., x as f64 - 4.);
+        let i = ground
+            .positions
+            .iter()
+            .position(|v| *v == geo.local(t.center))
+            .unwrap();
+        assert_eq!(ground.uv[i], [x, y].map(|j| (2. + 32. * j as f32) / 260.));
+    }
+    let walls = &rendered[1];
+    assert_eq!(walls.positions, base[1].positions);
+    assert_eq!(walls.indices, base[1].indices);
+    assert_eq!(walls.positions.len(), walls.uv.len());
+    assert_eq!(walls.color.len(), walls.uv.len());
+    assert_eq!(walls.color, t.render_meshes(4, opt)[1].color);
+}

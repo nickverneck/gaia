@@ -11,11 +11,39 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
-use gaia_core::{Geo, Geometry, Kind, Tile, World as Atlas};
+mod surface;
+use bevy::render::{renderer::RenderDevice, settings::WgpuFeatures};
+use gaia_core::{Geo, Geometry, Kind, MeshOptions, Shoreline, Tile, World as Atlas};
+
+/// Select at startup. The application owns quality policy across SDKs.
+#[derive(Clone, Copy, Debug)]
+pub struct Layers {
+    pub imagery: bool,
+    pub facades: bool,
+    pub vegetation: bool,
+    pub maritime: bool,
+    pub advanced: bool,
+    pub corrections: bool,
+    pub compressed: bool,
+}
+impl Default for Layers {
+    fn default() -> Self {
+        Self {
+            imagery: true,
+            facades: true,
+            vegetation: true,
+            maritime: true,
+            advanced: true,
+            corrections: false,
+            compressed: true,
+        }
+    }
+}
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 #[derive(Resource, Clone)]
 pub struct GaiaPlugin {
+    pub layers: Layers,
     pub directory: String,
     pub max_tiles: usize,
     pub cpu_bytes: usize,
@@ -24,6 +52,7 @@ pub struct GaiaPlugin {
 impl Default for GaiaPlugin {
     fn default() -> Self {
         Self {
+            layers: Layers::default(),
             directory: "world".into(),
             max_tiles: 64,
             cpu_bytes: 64 << 20,
@@ -55,6 +84,8 @@ pub struct Observer {
 }
 
 struct Chunk {
+    shore: Arc<Shoreline>,
+    photo: Option<(Handle<Image>, usize)>,
     tile: Arc<Tile>,
     entities: Vec<Entity>,
     step: usize,
@@ -65,6 +96,9 @@ struct Chunk {
     placement: Option<(Geo, bool)>,
 }
 struct Prepared {
+    shore: Arc<Shoreline>,
+    photo: Option<Image>,
+    reused: Option<(Handle<Image>, usize)>,
     issued: f64,
     transferred: usize,
     fallback: bool,
@@ -104,9 +138,14 @@ impl Terrain {
     /// Geographic conditions at a water level in the package's vertical datum.
     /// Missing tiles, unknown samples and a datum mismatch return None.
     pub fn boundary(&self, p: Geo, level: f64, datum: &str) -> Option<gaia_core::Boundary> {
-        self.loaded
-            .values()
-            .find_map(|c| c.tile.boundary(p, level, datum))
+        Shoreline::boundary(
+            self.loaded
+                .values()
+                .map(|c| (c.tile.as_ref(), c.shore.as_ref())),
+            p,
+            level,
+            datum,
+        )
     }
     pub fn tile_count(&self) -> usize {
         self.loaded.len()
@@ -199,16 +238,26 @@ fn upload(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+    facade: &Handle<Image>,
     data: Prepared,
     debug: bool,
 ) -> Chunk {
+    let photo = data.reused.or_else(|| {
+        data.photo.map(|image| {
+            let cost = image.data.as_ref().map_or(0, Vec::len);
+            (images.add(image), cost)
+        })
+    });
     let mut chunk = Chunk {
+        gpu: photo.as_ref().map_or(0, |(_, n)| *n),
+        photo,
+        cpu: data.tile.resident_bytes() + data.shore.resident_bytes(),
+        shore: data.shore,
         entities: Vec::new(),
         placement: None,
         step: data.step,
-        cpu: data.tile.resident_bytes(),
         tile: data.tile,
-        gpu: 0,
         triangles: 0,
         debug,
     };
@@ -224,9 +273,28 @@ fn upload(
         );
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, g.positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, g.normals);
+        let mut texture = None;
+        if !g.uv.is_empty() {
+            chunk.gpu += g.uv.len() * 8;
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, g.uv);
+            if g.class == Kind::Building {
+                texture = Some(facade.clone());
+            } else if !debug {
+                texture = chunk.photo.as_ref().map(|(h, _)| h.clone());
+            }
+        }
+        if !g.color.is_empty() {
+            chunk.gpu += g.color.len() * 16;
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, g.color);
+        }
         mesh.insert_indices(Indices::U32(g.indices));
         let material = StandardMaterial {
-            base_color: palette(g.class, debug, data.step),
+            base_color: if texture.is_some() {
+                Color::WHITE
+            } else {
+                palette(g.class, debug, data.step)
+            },
+            base_color_texture: texture,
             perceptual_roughness: 0.91,
             ..default()
         };
@@ -269,6 +337,9 @@ fn stream(
     eyes: Query<(&Camera, &Frustum), With<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut facade: Local<Option<Handle<Image>>>,
+    device: Res<RenderDevice>,
 ) {
     let Terrain {
         atlas,
@@ -291,6 +362,14 @@ fn stream(
     let (Some(index), Some(observer)) = (atlas, observer) else {
         return;
     };
+    let facade = facade.get_or_insert_with(|| images.add(surface::facade()));
+    let source = index.sources.iter().find(|s| s.id == "naip");
+    let layers = config.layers;
+    let bc1 = layers.compressed
+        && source.is_some_and(|s| s.bc1)
+        && device
+            .features()
+            .contains(WgpuFeatures::TEXTURE_COMPRESSION_BC);
     let mut priority = Vec::new();
     let mut pixels = 0.;
     for (cam, _) in &eyes {
@@ -352,6 +431,8 @@ fn stream(
                             &mut commands,
                             &mut meshes,
                             &mut materials,
+                            &mut images,
+                            facade,
                             data,
                             observer.debug_lod,
                         ),
@@ -401,7 +482,10 @@ fn stream(
         {
             continue;
         }
-        let cache = old.map(|c| c.tile.clone());
+        let cache = old.map(|c| (c.tile.clone(), c.shore.clone()));
+        let reused = old.and_then(|c| c.photo.clone());
+        let image_path = format!("{}/imagery/{}", config.directory, e.id);
+        let fetch_photo = source.is_some() && layers.imagery && old.is_none();
         let server = server.clone();
         let path = format!("{}/{}.json.gz", config.directory, e.id);
         let backup = format!("{}/fallback/{}.json.gz", config.directory, e.id);
@@ -409,24 +493,41 @@ fn stream(
         jobs.insert(
             id,
             AsyncComputeTaskPool::get().spawn(async move {
-                let ((tile, transferred), fallback) = match cache {
-                    Some(tile) => ((tile, 0), false),
+                let ((tile, mut transferred), fallback, shore) = match cache {
+                    Some((tile, shore)) => ((tile, 0), false, Some(shore)),
                     None => match fetch_tile(&server, &path).await {
-                        Ok(file) => (file, false),
+                        Ok(file) => (file, false, None),
                         Err(error) => {
                             let file = fetch_tile(&server, &backup)
                                 .await
                                 .map_err(|err| format!("{error}, fallback: {err}"))?;
                             warn!("{path}: {error}, using terrain-only backup");
-                            (file, true)
+                            (file, true, None)
                         }
                     },
                 };
+                let shore = shore.unwrap_or_else(|| Arc::new(Shoreline::new(&tile, 0.)));
+                let photo = if fetch_photo && tile.heights.iter().flatten().any(|h| *h >= 0.) {
+                    let (image, n) = surface::photo(&server, &image_path, bc1).await;
+                    transferred += n;
+                    image
+                } else {
+                    None
+                };
+                let options = MeshOptions {
+                    drape: photo.is_some() || reused.is_some(),
+                    facades: layers.facades,
+                    coastal: layers.advanced,
+                    show_all: !layers.maritime,
+                };
                 Ok(Prepared {
+                    shore,
+                    photo,
+                    reused,
                     issued,
                     transferred,
                     fallback,
-                    meshes: tile.meshes(step),
+                    meshes: tile.render_meshes(step, options),
                     tile,
                     step,
                 })

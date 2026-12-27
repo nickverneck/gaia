@@ -6,6 +6,35 @@ use gaia_core::Geo;
 use okeanous::{Analytical, DVec2, Environment, Wave};
 use okeanous_bevy::{Ocean, OceanPlugin, OceanUpdate};
 
+fn viewer() -> GaiaPlugin {
+    let mut config = GaiaPlugin::default();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(dir) = std::env::var("GAIA_DIRECTORY") {
+        config.directory = dir;
+    }
+    let l = &mut config.layers;
+    for (name, flag) in [
+        ("imagery", &mut l.imagery),
+        ("facades", &mut l.facades),
+        ("vegetation", &mut l.vegetation),
+        ("advanced", &mut l.advanced),
+        ("maritime", &mut l.maritime),
+        ("corrections", &mut l.corrections),
+        ("compressed", &mut l.compressed),
+    ] {
+        #[cfg(not(target_arch = "wasm32"))]
+        let value = std::env::var(format!("GAIA_{}", name.to_uppercase())).ok();
+        #[cfg(target_arch = "wasm32")]
+        let value = js_sys::Reflect::get(&js_sys::global(), &format!("gaia_{name}").into())
+            .ok()
+            .and_then(|v| v.as_string());
+        if let Some(v) = value {
+            *flag = v != "0";
+        }
+    }
+    config
+}
+
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let mut app = {
@@ -43,7 +72,7 @@ fn main() {
         cells: 144,
         diagnostic: 0,
     })
-    .add_plugins((OceanPlugin, GaiaPlugin::default()))
+    .add_plugins((OceanPlugin, viewer()))
     .add_systems(Startup, light)
     .add_systems(PostStartup, extend_water)
     .add_systems(
@@ -212,6 +241,15 @@ fn navigate(
         obs.position = Geo::new(21.293, -157.872, 85.);
         flight.yaw = -0.3;
         flight.pitch = -0.1;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let city = std::env::var_os("GAIA_CITY").is_some() && obs.is_added();
+    #[cfg(target_arch = "wasm32")]
+    let city = false;
+    if pressed(Digit4) || city {
+        obs.position = Geo::new(21.29015, -157.85055, 84.);
+        flight.yaw = -0.26;
+        flight.pitch = -0.09;
     }
     if pressed(Digit3) {
         obs.position = Geo::new(21.266, -157.835, 230.);

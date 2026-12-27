@@ -19,7 +19,7 @@ a{color:inherit}
 </header>
 <canvas width="960" height="540"></canvas>
 <footer>
-WASD move · arrows look · QE altitude · Shift fast · 1–3 teleport · Space sea level · L detail
+WASD move · arrows look · QE altitude · Shift fast · 1–4 teleport · Space sea level · L detail
 <a href="https://www.openstreetmap.org/copyright">OSM licensing</a>
 <a href="assets/world/index.json">Sources</a>
 <details>
@@ -31,6 +31,7 @@ WASD move · arrows look · QE altitude · Shift fast · 1–3 teleport · Space
 import init from "./pkg/gaia_bevy.js";
 import {startXR} from "./pkg/xr/runtime.js";
 const params = new URLSearchParams(location.search);
+for (const [key,value] of params) window["gaia_"+key]=value;
 if (params.has("iwer") && ["localhost","127.0.0.1"].includes(location.hostname)) {
     if (await navigator.xr?.isSessionSupported("immersive-vr"))
         throw Error("Remove ?iwer when a real XR runtime is available");

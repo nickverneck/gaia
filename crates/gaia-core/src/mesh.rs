@@ -1,8 +1,19 @@
 use super::*;
-use glam::Vec3;
+use glam::{Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
 
+/// Visual choices never alter the source tile or its water-depth queries.
+#[derive(Clone, Copy, Default)]
+pub struct MeshOptions {
+    pub drape: bool,
+    pub facades: bool,
+    pub coastal: bool,
+    pub show_all: bool,
+}
+
 pub struct Geometry {
+    pub uv: Vec<[f32; 2]>,
+    pub color: Vec<[f32; 4]>,
     pub class: Kind,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -12,6 +23,8 @@ impl Geometry {
     fn new(class: Kind) -> Self {
         Self {
             class,
+            uv: vec![],
+            color: vec![],
             positions: vec![],
             normals: vec![],
             indices: vec![],
@@ -43,6 +56,9 @@ impl Geometry {
 impl Tile {
     /// Mesh LOD is independent of the full-resolution query grid.
     pub fn meshes(&self, step: usize) -> Vec<Geometry> {
+        self.render_meshes(step, MeshOptions::default())
+    }
+    pub fn render_meshes(&self, step: usize, options: MeshOptions) -> Vec<Geometry> {
         let n = self.cells;
         let step = if [1, 2, 4].contains(&step) && n.is_multiple_of(step) {
             step
@@ -56,6 +72,11 @@ impl Tile {
             if lookup[i] == u32::MAX {
                 let h = self.heights[i]?;
                 lookup[i] = ground.positions.len() as u32;
+                if options.drape {
+                    ground
+                        .uv
+                        .push([x, y].map(|i| (2. + 256. * i as f32 / n as f32) / 260.));
+                }
                 ground
                     .positions
                     .push(self.node(x, y, h as f64).local(self.center));
@@ -97,7 +118,8 @@ impl Tile {
         }
         let mut batches = BTreeMap::new();
         for f in &self.features {
-            if step > f.max_step || f.path.len() < 2 || f.kind == Kind::Water {
+            if (!options.show_all && step > f.max_step) || f.path.len() < 2 || f.kind == Kind::Water
+            {
                 continue;
             }
             let g = batches
@@ -110,11 +132,29 @@ impl Tile {
                 .collect();
             match f.kind {
                 Kind::Building => {
+                    // Stable across cuts, streams, LOD transitions and process runs.
+                    let hash =
+                        f.id.bytes()
+                            .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+                    let paint = [
+                        [0.84, 0.79, 0.68, 1.],
+                        [0.69, 0.73, 0.75, 1.],
+                        [0.93, 0.88, 0.82, 1.],
+                        [0.74, 0.62, 0.54, 1.],
+                        [0.85, 0.85, 0.83, 1.],
+                        [0.66, 0.74, 0.73, 1.],
+                    ][hash as usize % 6];
                     let top = path.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max)
                         + f.height.unwrap_or(6.);
                     let base = g.positions.len() as u32;
                     let roof = |p: Vec3| Vec3::new(p.x, top, p.z);
                     g.positions.extend(path.iter().map(|&p| roof(p).to_array()));
+                    if options.facades {
+                        let gray = 0.32 + 0.05 * ((hash >> 8) % 10) as f32;
+                        g.uv.resize(g.positions.len(), [0.05, 0.065]);
+                        g.color
+                            .resize(g.positions.len(), [gray, gray * 0.97, gray * 0.94, 1.]);
+                    }
                     for t in f.roof.as_chunks::<3>().0 {
                         let [a, b, c] = [t[0], t[1], t[2]].map(|i| path[i as usize]);
                         let mut tri = [base + t[0], base + t[1], base + t[2]];
@@ -139,6 +179,17 @@ impl Tile {
                                 (a, b)
                             };
                             g.quad(a - Vec3::Y, b - Vec3::Y, roof(b), roof(a));
+                            if options.facades {
+                                let bays = ((b - a).xz().length() / 3.0).round().max(1.) * 0.5;
+                                let floor = 3.0 + ((hash >> 12) % 6) as f32 * 0.1;
+                                g.uv.extend([
+                                    [0., (top - a.y + 1.) / floor],
+                                    [bays, (top - b.y + 1.) / floor],
+                                    [bays, 0.],
+                                    [0., 0.],
+                                ]);
+                                g.color.extend([paint; 4]);
+                            }
                         }
                         start = end;
                     }

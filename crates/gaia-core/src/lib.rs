@@ -5,7 +5,7 @@ mod mesh;
 mod shore;
 pub use geo::*;
 pub use index::SpatialIndex;
-pub use mesh::Geometry;
+pub use mesh::{Geometry, MeshOptions};
 use serde::{Deserialize, Serialize};
 pub use shore::Shoreline;
 use std::io::Read;

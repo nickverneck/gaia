@@ -14,6 +14,8 @@ bevy_wxr = { git = "https://github.com/nickverneck/bevy_oxr.git", rev = "890e5fa
 okeanous = { path = "../../../okeanous/crates/okeanous" }
 okeanous-bevy = { path = "../../../okeanous/crates/okeanous-bevy" }
 gaia-core = { path = "../gaia-core" }
+zune-jpeg = "0.5.15"
+zune-core = "0.5.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = ["bevy_log", "bevy_winit", "x11", "multi_threaded"] }

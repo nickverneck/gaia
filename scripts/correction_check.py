@@ -44,6 +44,14 @@ def check(world, gaia):
     n = tile["cells"]
     changes = [
         {
+            "op": "name",
+            "tile": nw,
+            "id": pier["id"],
+            "evidence": "manual",
+            "part": 0,
+            "name": "Test pier",
+        },
+        {
             "op": "visual",
             "evidence": "manual",
             "tile": nw,
@@ -105,7 +113,7 @@ def check(world, gaia):
         assert read(out / "fallback", key) == dict(t, features=[])
     features = read(out, nw)["features"]
     assert next(f for f in features if f["id"] == pier["id"]) == dict(
-        pier, visuals=[changes[0]["asset"], *pier["visuals"]]
+        pier, name="Test pier", visuals=[changes[1]["asset"], *pier["visuals"]]
     )
     assert features[-1]["offset_dm"] == [51, 63]
     moved = read(out, se)["features"][-1]
@@ -118,7 +126,7 @@ def check(world, gaia):
         dict(patch, source=dict(patch["source"], datum="MLLW")),
         dict(patch, changes=[*changes, dict(changes[-1], tile=se, nodes=[[0, 0, -1]])]),
         dict(patch, changes=[dict(changes[0], part=999)]),
-        dict(patch, changes=[dict(changes[2], tile=ne)]),
+        dict(patch, changes=[dict(changes[3], tile=ne)]),
     ]:
         try:
             apply(world, invalid)

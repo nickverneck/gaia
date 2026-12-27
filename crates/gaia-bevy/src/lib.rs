@@ -141,6 +141,17 @@ impl Terrain {
     pub fn world(&self) -> Option<&Atlas> {
         self.atlas.as_ref()
     }
+    /// All resident parts with this stable ID, including visually suppressed parts.
+    /// A feature spanning multiple tiles may be only partially loaded.
+    pub fn feature_parts<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Iterator<Item = &'a gaia_core::Feature> {
+        self.loaded
+            .values()
+            .flat_map(|c| c.tile.features.iter())
+            .filter(move |f| f.id == id)
+    }
     pub fn sample(&self, p: Geo) -> Option<f64> {
         self.loaded.values().find_map(|c| c.tile.sample(p))
     }

@@ -256,6 +256,10 @@ def apply(world, patch):
             )
             index = matches[part]
             previous = items[index]
+            if op == "name":
+                check(isinstance(edit.get("name"), str) and edit["name"].strip(), "empty name")
+                previous["name"] = edit["name"]
+                continue
             if op == "visual":
                 asset = edit["asset"]
                 check(

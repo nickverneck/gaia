@@ -11,6 +11,7 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
+mod detail;
 mod parents;
 mod surface;
 use bevy::render::{renderer::RenderDevice, settings::WgpuFeatures};
@@ -89,23 +90,22 @@ pub struct Observer {
 }
 
 struct Chunk {
-    ndvi: Option<Arc<[u8]>>,
+    details: detail::Details,
+    ground: Option<Handle<StandardMaterial>>,
     shore: Arc<Shoreline>,
-    photo: Option<(Handle<Image>, usize)>,
     tile: Arc<Tile>,
     entities: Vec<Entity>,
     step: usize,
     cpu: usize,
     gpu: usize,
     triangles: usize,
-    debug: bool,
+    debug: Option<bool>,
     placement: Option<(Geo, bool)>,
 }
 struct Prepared {
-    ndvi: Option<Arc<[u8]>>,
     shore: Arc<Shoreline>,
-    photo: Option<Image>,
-    reused: Option<(Handle<Image>, usize)>,
+    photo: bool,
+    vegetation: bool,
     issued: f64,
     transferred: usize,
     fallback: bool,
@@ -135,6 +135,7 @@ pub struct Terrain {
     pub bytes_read: usize,
     pub rebakes: usize,
     pub failures: usize,
+    pub detail_failures: usize,
     pub fallbacks: usize,
 }
 impl Terrain {
@@ -170,7 +171,7 @@ impl Terrain {
     pub fn resident_batches(&self) -> usize {
         self.loaded
             .values()
-            .map(|c| c.entities.len())
+            .map(|c| c.entities.len() + usize::from(c.details.entity().is_some()))
             .sum::<usize>()
             + self.parents.parts()
     }
@@ -178,16 +179,34 @@ impl Terrain {
         self.loaded.len()
     }
     pub fn in_flight(&self) -> usize {
-        self.jobs.len() + self.parents.pending()
+        self.pending_terrain() + self.parents.pending() + self.pending_detail()
+    }
+    pub fn pending_terrain(&self) -> usize {
+        self.jobs.len()
+    }
+    /// Includes queued optional work even before a request slot becomes free.
+    pub fn pending_detail(&self) -> usize {
+        self.loaded.values().map(|c| c.details.pending()).sum()
+    }
+    pub fn photo_count(&self) -> usize {
+        self.loaded
+            .values()
+            .filter(|c| c.details.textured())
+            .count()
     }
     pub fn triangles(&self) -> usize {
-        self.loaded.values().map(|c| c.triangles).sum::<usize>() + self.parents.triangles()
+        self.loaded
+            .values()
+            .map(|c| c.triangles + c.details.triangles())
+            .sum::<usize>()
+            + self.parents.triangles()
     }
     pub fn resident(&self) -> (usize, usize) {
         self.loaded
             .values()
             .fold(self.parents.resident(), |(cpu, gpu), c| {
-                (cpu + c.cpu, gpu + c.gpu)
+                let (mask, detail) = c.details.resident();
+                (cpu + c.cpu + mask, gpu + c.gpu + detail)
             })
     }
 }
@@ -347,31 +366,22 @@ fn upload(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    images: &mut Assets<Image>,
     facade: &Handle<Image>,
     data: Prepared,
-    debug: bool,
+    previous: Option<detail::Details>,
 ) -> Chunk {
-    let photo = data.reused.or_else(|| {
-        data.photo.map(|image| {
-            let cost = image.data.as_ref().map_or(0, Vec::len);
-            (images.add(image), cost)
-        })
-    });
     let mut chunk = Chunk {
-        gpu: photo.as_ref().map_or(0, |(_, n)| *n),
-        photo,
-        cpu: data.tile.resident_bytes()
-            + data.shore.resident_bytes()
-            + data.ndvi.as_ref().map_or(0, |v| v.len()),
-        ndvi: data.ndvi,
+        gpu: 0,
+        details: previous.unwrap_or_else(|| detail::Details::new(data.photo, data.vegetation)),
+        ground: None,
+        cpu: data.tile.resident_bytes() + data.shore.resident_bytes(),
         shore: data.shore,
         entities: Vec::new(),
         placement: None,
         step: data.step,
         tile: data.tile,
         triangles: 0,
-        debug,
+        debug: None,
     };
     for g in data.meshes {
         chunk.gpu += g.bytes;
@@ -379,26 +389,29 @@ fn upload(
         let mesh = g.mesh;
         let texture = match g.class {
             Kind::Building if mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0) => Some(facade.clone()),
-            Kind::Terrain if !debug => chunk.photo.as_ref().map(|(h, _)| h.clone()),
             _ => None,
         };
         let material = StandardMaterial {
             base_color: if texture.is_some() {
                 Color::WHITE
             } else {
-                palette(g.class, debug, data.step)
+                palette(g.class, false, data.step)
             },
             base_color_texture: texture,
             perceptual_roughness: 0.91,
             ..default()
         };
+        let handle = materials.add(material);
+        if g.class == Kind::Terrain {
+            chunk.ground = Some(handle.clone());
+        }
         // The SDK's reverse-Z XR projection uses a 1 km CPU far plane.
         // Perform the sphere test for both eyes ourselves without that limit.
         chunk.entities.push(
             commands
                 .spawn((
                     Mesh3d(meshes.add(mesh)),
-                    MeshMaterial3d(materials.add(material)),
+                    MeshMaterial3d(handle),
                     NoFrustumCulling,
                 ))
                 .id(),
@@ -407,12 +420,17 @@ fn upload(
     chunk
 }
 
-fn remove(commands: &mut Commands, loaded: &mut BTreeMap<usize, Chunk>, id: usize) {
-    if let Some(c) = loaded.remove(&id) {
-        for entity in c.entities {
-            commands.entity(entity).despawn();
-        }
+fn remove(
+    commands: &mut Commands,
+    loaded: &mut BTreeMap<usize, Chunk>,
+    id: usize,
+) -> Option<detail::Details> {
+    let mut c = loaded.remove(&id)?;
+    for entity in c.entities {
+        commands.entity(entity).despawn();
     }
+    c.details.detach(commands);
+    Some(c.details)
 }
 
 /// Recompute priority in the current observer frame. An off-screen margin
@@ -452,6 +470,7 @@ fn stream(
         bytes_read,
         rebakes,
         failures,
+        detail_failures,
         fallbacks,
         ..
     } = &mut *terrain;
@@ -503,7 +522,7 @@ fn stream(
     let mut cpu = 0;
     let mut gpu = 0;
     let mut admitted = Vec::new();
-    for &(id, hidden, _) in priority {
+    for &(id, _, _) in priority {
         let e = &index.tiles[id];
         *requests += 1;
         *cache_hits += u64::from(loaded.contains_key(&id));
@@ -521,17 +540,16 @@ fn stream(
                         *max_load_seconds = max_load_seconds.max(seconds);
                         *fallbacks += usize::from(data.fallback);
                     }
-                    remove(&mut commands, loaded, id);
+                    let previous = remove(&mut commands, loaded, id);
                     loaded.insert(
                         id,
                         upload(
                             &mut commands,
                             &mut meshes,
                             &mut materials,
-                            &mut images,
                             facade,
                             data,
-                            observer.debug_lod,
+                            previous,
                         ),
                     );
                 }
@@ -552,39 +570,19 @@ fn stream(
             cpu += chunk.cpu;
             gpu += chunk.gpu;
             admitted.push(id);
-            if chunk.placement != Some((observer.origin, hidden)) {
-                chunk.placement = Some((observer.origin, hidden));
-                let transform =
-                    Transform::from_translation(Vec3::from_array(e.center.local(observer.origin)))
-                        .with_rotation(Quat::from_array(e.center.orientation(observer.origin)));
-                for &entity in &chunk.entities {
-                    commands.entity(entity).insert((
-                        transform,
-                        GlobalTransform::from(transform),
-                        if hidden {
-                            Visibility::Hidden
-                        } else {
-                            Visibility::Visible
-                        },
-                    ));
-                }
-            }
         }
         let old = loaded.get(&id);
         let step = e.lod(observer.position, old.map_or(1, |c| c.step), pixels);
         if jobs.len() >= if cfg!(target_arch = "wasm32") { 2 } else { 3 }
             || jobs.contains_key(&id)
             || retry.contains_key(&id)
-            || old.is_some_and(|c| c.step == step && c.debug == observer.debug_lod)
+            || old.is_some_and(|c| c.step == step)
         {
             continue;
         }
         let cache = old.map(|c| (c.tile.clone(), c.shore.clone()));
-        let reused = old.and_then(|c| c.photo.clone());
-        let image_path = format!("{}/imagery/{}", config.directory, e.id);
-        let mut ndvi = old.and_then(|c| c.ndvi.clone());
-        let fetch_mask = source.is_some() && layers.vegetation && old.is_none();
-        let fetch_photo = source.is_some() && layers.imagery && old.is_none();
+        let fetch_mask = source.is_some() && layers.vegetation;
+        let fetch_photo = source.is_some() && layers.imagery;
         let server = server.clone();
         let dir = if corrected.contains(&id) {
             format!("{}/corrections", config.directory)
@@ -597,7 +595,7 @@ fn stream(
         jobs.insert(
             id,
             AsyncComputeTaskPool::get().spawn(async move {
-                let ((tile, mut transferred), fallback, shore) = match cache {
+                let ((tile, transferred), fallback, shore) = match cache {
                     Some((tile, shore)) => ((tile, 0), false, Some(shore)),
                     None => match fetch_tile(&server, &path).await {
                         Ok(file) => (file, false, None),
@@ -611,48 +609,19 @@ fn stream(
                     },
                 };
                 let shore = shore.unwrap_or_else(|| Arc::new(Shoreline::new(&tile, 0.)));
-                // Overlap independent HTTP reads. The browser still executes decode
-                // work on its main thread, so keep the job count small there.
-                let (image, mask) = bevy::tasks::futures_lite::future::zip(
-                    async {
-                        if fetch_photo && tile.heights.iter().flatten().any(|h| *h >= 0.) {
-                            surface::photo(&server, &image_path, bc1).await
-                        } else {
-                            (None, 0)
-                        }
-                    },
-                    async {
-                        if fetch_mask && tile.heights.iter().flatten().any(|h| *h > 0.5) {
-                            read(&server, &format!("{image_path}.ndvi.raw")).await.ok()
-                        } else {
-                            None
-                        }
-                    },
-                )
-                .await;
-                let (photo, n) = image;
-                transferred += n;
-                if let Some(bytes) = mask {
-                    transferred += bytes.len();
-                    if bytes.len() == 4096 {
-                        ndvi = Some(Arc::from(bytes));
-                    }
-                }
+                let photo = fetch_photo && tile.heights.iter().flatten().any(|h| *h >= 0.);
+                let vegetation = fetch_mask && tile.heights.iter().flatten().any(|h| *h > 0.5);
                 let options = MeshOptions {
-                    drape: photo.is_some() || reused.is_some(),
+                    drape: photo,
                     facades: layers.facades,
                     coastal: layers.advanced,
                     show_all: !layers.maritime,
                 };
-                let mut meshes = tile.render_meshes(step, options);
-                if let Some(g) = ndvi.as_ref().and_then(|v| tile.canopy(v, step)) {
-                    meshes.push(g);
-                }
+                let meshes = tile.render_meshes(step, options);
                 Ok(Prepared {
-                    ndvi,
                     shore,
                     photo,
-                    reused,
+                    vegetation,
                     issued,
                     transferred,
                     fallback,
@@ -670,8 +639,47 @@ fn stream(
         .collect();
     *evictions += expired.len() as u64;
     for id in expired {
-        remove(&mut commands, loaded, id)
+        remove(&mut commands, loaded, id);
     }
+
+    let mut pass = detail::Pass::new(loaded, config.cpu_bytes - cpu, config.gpu_bytes - gpu);
+    for &(id, hidden, _) in priority {
+        let Some(chunk) = loaded.get_mut(&id) else {
+            continue;
+        };
+        let e = &index.tiles[id];
+        pass.update(
+            chunk,
+            &server,
+            &config.directory,
+            &e.id,
+            bc1,
+            observer.debug_lod,
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+        );
+        if chunk.placement != Some((observer.origin, hidden)) {
+            chunk.placement = Some((observer.origin, hidden));
+            let transform =
+                Transform::from_translation(Vec3::from_array(e.center.local(observer.origin)))
+                    .with_rotation(Quat::from_array(e.center.orientation(observer.origin)));
+            for entity in chunk.entities.iter().copied().chain(chunk.details.entity()) {
+                commands.entity(entity).insert((
+                    transform,
+                    GlobalTransform::from(transform),
+                    if hidden {
+                        Visibility::Hidden
+                    } else {
+                        Visibility::Visible
+                    },
+                ));
+            }
+        }
+    }
+    *bytes_read += pass.transferred;
+    *detail_failures += pass.failures;
 
     if layers.advanced && !index.parents.is_empty() {
         let before = parents.transferred;
@@ -686,8 +694,8 @@ fn stream(
             all,
             loaded,
             corrected,
-            config.cpu_bytes - cpu,
-            config.gpu_bytes - gpu,
+            pass.cpu,
+            pass.gpu,
             time.elapsed_secs_f64(),
         );
         *bytes_read += parents.transferred - before;

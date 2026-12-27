@@ -337,6 +337,7 @@ fn report(
     time: Res<Time<Real>>,
     mut next: Local<f64>,
     mut bottom: Local<String>,
+    #[cfg(target_arch = "wasm32")] mut depth: Local<Option<f64>>,
 ) {
     let Some(obs) = observer else { return };
     if obs.is_added() {
@@ -367,8 +368,12 @@ fn report(
     let p = obs.position;
     if *next <= time.elapsed_secs_f64() {
         *next = time.elapsed_secs_f64() + 0.5;
-        *bottom = terrain
-            .boundary(p, 0., "MSL")
+        let boundary = terrain.boundary(p, 0., "MSL");
+        #[cfg(target_arch = "wasm32")]
+        {
+            *depth = boundary.as_ref().map(|q| q.depth);
+        }
+        *bottom = boundary
             .map(|q| {
                 if q.wet {
                     format!("depth {:.1} m", q.depth)
@@ -377,6 +382,21 @@ fn report(
                 }
             })
             .unwrap_or_else(|| "MSL unknown".into());
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let stats = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&stats, &"depth".into(), &(*depth).into());
+        for (key, value) in [
+            ("pendingTerrain", terrain.pending_terrain() as f64),
+            ("pendingDetail", terrain.pending_detail() as f64),
+            ("photos", terrain.photo_count() as f64),
+            ("detailFailures", terrain.detail_failures as f64),
+            ("loads", terrain.loads as f64),
+        ] {
+            let _ = js_sys::Reflect::set(&stats, &key.into(), &value.into());
+        }
+        let _ = js_sys::Reflect::set(&js_sys::global(), &"gaiaStream".into(), &stats);
     }
     let text = format!(
         "Gaia   {:.5}  {:.5}   {:.0} m    {} tiles    {} triangles    {}    {}    © OpenStreetMap contributors • NOAA",

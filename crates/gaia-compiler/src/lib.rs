@@ -1,5 +1,8 @@
 //! Native regional compiler. Read staged, north-up WGS84 / MSL samples
 //! and feature paths, then publish one world manifest and independent tiles.
+mod visibility;
+pub use visibility::{Conventional, Visibility};
+
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::GzEncoder};
 use gaia_core::*;
@@ -88,6 +91,12 @@ pub trait Profile {
     fn name(&self) -> &str;
     /// Largest rendering step at which to show a feature (1, 2, or 4).
     fn detail(&self, kind: Kind, anchor: Geo, height: f64) -> usize;
+    /// Profiles may use the full footprint and grade for visibility estimates.
+    fn feature_detail(&self, feature: &Feature) -> usize {
+        feature.path.first().map_or(4, |&p| {
+            self.detail(feature.kind, p, feature.height.unwrap_or(6.) as f64)
+        })
+    }
 }
 // Distance to water cells is a visibility proxy. Overestimate object size
 // and keep terrain at every level so ridges never depend on this approximation.
@@ -155,6 +164,7 @@ impl Raw {
             "pier" => Kind::Harbor,
             "water" | "coastline" => Kind::Water,
             "vegetation" => Kind::Vegetation,
+            "landmark" => Kind::Landmark,
             _ => Kind::Other,
         };
         if kind == Kind::Building && self.points.first() == self.points.last() {
@@ -210,7 +220,6 @@ impl Raw {
             _ => "unknown",
         }
         .into();
-        let max_step = profile.detail(kind, path[0], height.unwrap_or(6.) as f64);
         let visuals = if matches!(
             kind,
             Kind::Building | Kind::Road | Kind::Bridge | Kind::Harbor
@@ -219,7 +228,7 @@ impl Raw {
         } else {
             vec![]
         };
-        Ok(Some(Feature {
+        let mut feature = Feature {
             id: self.id,
             name: if kind == Kind::Other {
                 self.kind
@@ -235,8 +244,10 @@ impl Raw {
             height_source,
             roof,
             visuals,
-            max_step,
-        }))
+            max_step: 4,
+        };
+        feature.max_step = profile.feature_detail(&feature);
+        Ok(Some(feature))
     }
 }
 

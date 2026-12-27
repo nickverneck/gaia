@@ -1,4 +1,4 @@
-use gaia_compiler::{Features, Maritime, Options, StagedRegion};
+use gaia_compiler::{Conventional, Features, Maritime, Options, StagedRegion, Visibility};
 mod verify;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -25,6 +25,12 @@ enum Provider {
     Terrabake,
     Osm,
 }
+#[derive(ValueEnum, Clone, Copy)]
+enum BakeProfile {
+    Maritime,
+    Conventional,
+    Visibility,
+}
 #[derive(Subcommand)]
 enum Action {
     Doctor,
@@ -32,8 +38,11 @@ enum Action {
     Bake {
         #[arg(long, default_value = "terrabake", value_enum)]
         provider: Provider,
-        #[arg(long,default_value="maritime",value_parser=["maritime"])]
-        profile: String,
+        #[arg(long, default_value = "maritime", value_enum)]
+        profile: BakeProfile,
+        /// Maximum observer height in metres above MSL for the visibility profile.
+        #[arg(long, default_value_t = 5.)]
+        observer_height: f64,
         #[arg(long, requires = "lon", allow_hyphen_values = true)]
         lat: Option<f64>,
         #[arg(long, requires = "lat", allow_hyphen_values = true)]
@@ -106,7 +115,8 @@ fn main() -> Result<()> {
             lon,
             radius_km,
             cells,
-            ..
+            profile,
+            observer_height,
         } => {
             let now = Instant::now();
             let region = StagedRegion::open("raw")?;
@@ -115,16 +125,20 @@ fn main() -> Result<()> {
                 Provider::Osm => Features::Osm,
             };
             let (y, x) = lat.zip(lon).unwrap_or((21.2822, -157.865));
-            region.compile(
-                dir,
-                &Maritime::new(&region),
-                Options {
-                    features,
-                    start: Geo::new(y, x, 340.),
-                    radius_km: lat.map(|_| radius_km),
-                    cells,
-                },
-            )?;
+            let options = Options {
+                features,
+                start: Geo::new(y, x, 340.),
+                radius_km: lat.map(|_| radius_km),
+                cells,
+            };
+            match profile {
+                BakeProfile::Maritime => region.compile(dir, &Maritime::new(&region), options)?,
+                BakeProfile::Conventional => region.compile(dir, &Conventional, options)?,
+                BakeProfile::Visibility => {
+                    let profile = Visibility::new(&region, observer_height)?;
+                    region.compile(dir, &profile, options)?;
+                }
+            }
             println!("bake {:.3}s", now.elapsed().as_secs_f64());
         }
         Action::Inspect => {

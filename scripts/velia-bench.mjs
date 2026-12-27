@@ -65,7 +65,9 @@ if (mode) {
     if (process.env.BROWSER) {
       const {chromium} = await import(new URL("../web/node_modules/playwright/index.mjs",import.meta.url));
       const browser = await chromium.launch({executablePath:process.env.CHROMIUM||"/usr/bin/chromium",
-        args:process.env.BROWSER==="software"?["--use-angle=swiftshader","--enable-unsafe-swiftshader"]:[]});
+        headless:process.env.BROWSER!=="hardware",
+        args:process.env.BROWSER==="hardware"?["--enable-gpu","--use-angle=gl","--ignore-gpu-blocklist"]:
+          ["--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
       try {
         const page = await browser.newPage();
         await page.route("http://localhost/**", route => route.request().url().endsWith("pack.js")

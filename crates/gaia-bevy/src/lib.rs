@@ -11,11 +11,28 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
+#[cfg(any(target_arch = "wasm32", test))]
+mod browser;
 mod detail;
 mod parents;
+mod queue;
 mod surface;
 use bevy::render::{renderer::RenderDevice, settings::WgpuFeatures};
 use gaia_core::{Geo, Geometry, Kind, MeshOptions, Shoreline, Tile, World as Atlas};
+
+/// Soft per-update allowance for synchronous leaf decoding and mesh preparation.
+/// An individual stage can overrun the allowance. Zero permits one stage per update.
+/// Only the browser uses this setting. The host can change it while streaming.
+#[cfg(target_arch = "wasm32")]
+#[derive(Resource)]
+pub struct BrowserBudget(pub std::time::Duration);
+
+#[cfg(target_arch = "wasm32")]
+impl Default for BrowserBudget {
+    fn default() -> Self {
+        Self(std::time::Duration::from_millis(5))
+    }
+}
 
 /// Select at startup. The application owns quality policy across SDKs.
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +85,8 @@ impl Default for GaiaPlugin {
 }
 impl Plugin for GaiaPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(target_arch = "wasm32")]
+        app.init_resource::<BrowserBudget>();
         app.insert_resource(self.clone())
             .init_resource::<Terrain>()
             .add_systems(Startup, load_index)
@@ -117,6 +136,7 @@ struct Prepared {
 type Job<T> = Task<Result<T, String>>;
 #[derive(Resource, Default)]
 pub struct Terrain {
+    queue: queue::LeafQueue,
     parents: parents::Parents,
     loading: Option<Job<(Atlas, BTreeSet<usize>)>>,
     corrected: BTreeSet<usize>,
@@ -139,6 +159,13 @@ pub struct Terrain {
     pub fallbacks: usize,
 }
 impl Terrain {
+    /// Leaf decode, largest individual decode and mesh/shore work since last update, in ms.
+    #[cfg(target_arch = "wasm32")]
+    pub fn browser_work_ms(&self) -> [f64; 3] {
+        let w = self.queue.browser.work();
+        [w.decode, w.largest_decode, w.mesh].map(|d| d.as_secs_f64() * 1000.)
+    }
+
     pub fn world(&self) -> Option<&Atlas> {
         self.atlas.as_ref()
     }
@@ -227,12 +254,6 @@ async fn read(server: &AssetServer, path: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
     Ok(bytes)
 }
-async fn fetch_tile(server: &AssetServer, path: &str) -> Result<(Arc<Tile>, usize), String> {
-    let bytes = read(server, path).await?;
-    let tile = Tile::decode(&bytes)?;
-    Ok((Arc::new(tile), bytes.len()))
-}
-
 fn merge(base: &[u8], overlay: Option<&[u8]>) -> Result<(Atlas, BTreeSet<usize>), String> {
     use sha2::{Digest, Sha256};
     let mut index = Atlas::decode(base)?;
@@ -452,8 +473,10 @@ fn stream(
     mut images: ResMut<Assets<Image>>,
     mut facade: Local<Option<Handle<Image>>>,
     device: Res<RenderDevice>,
+    #[cfg(target_arch = "wasm32")] budget: Res<BrowserBudget>,
 ) {
     let Terrain {
+        queue,
         atlas,
         spatial,
         parents,
@@ -477,6 +500,8 @@ fn stream(
     let (Some(index), Some(observer)) = (atlas, observer) else {
         return;
     };
+    #[cfg(target_arch = "wasm32")]
+    queue.browser.next_frame(budget.0);
     let facade = facade.get_or_insert_with(|| images.add(surface::facade()));
     let source = index.sources.iter().find(|s| s.id == "naip");
     let layers = config.layers;
@@ -573,7 +598,7 @@ fn stream(
         }
         let old = loaded.get(&id);
         let step = e.lod(observer.position, old.map_or(1, |c| c.step), pixels);
-        if jobs.len() >= if cfg!(target_arch = "wasm32") { 2 } else { 3 }
+        if jobs.len() >= queue::LEAF_SLOTS
             || jobs.contains_key(&id)
             || retry.contains_key(&id)
             || old.is_some_and(|c| c.step == step)
@@ -592,15 +617,17 @@ fn stream(
         let path = format!("{}/{}.json.gz", dir, e.id);
         let backup = format!("{}/fallback/{}.json.gz", dir, e.id);
         let issued = time.elapsed_secs_f64();
+        let queue = queue.clone();
         jobs.insert(
             id,
             AsyncComputeTaskPool::get().spawn(async move {
                 let ((tile, transferred), fallback, shore) = match cache {
                     Some((tile, shore)) => ((tile, 0), false, Some(shore)),
-                    None => match fetch_tile(&server, &path).await {
+                    None => match queue.fetch(&server, &path).await {
                         Ok(file) => (file, false, None),
                         Err(error) => {
-                            let file = fetch_tile(&server, &backup)
+                            let file = queue
+                                .fetch(&server, &backup)
                                 .await
                                 .map_err(|err| format!("{error}, fallback: {err}"))?;
                             warn!("{path}: {error}, using terrain-only backup");
@@ -608,27 +635,30 @@ fn stream(
                         }
                     },
                 };
-                let shore = shore.unwrap_or_else(|| Arc::new(Shoreline::new(&tile, 0.)));
-                let photo = fetch_photo && tile.heights.iter().flatten().any(|h| *h >= 0.);
-                let vegetation = fetch_mask && tile.heights.iter().flatten().any(|h| *h > 0.5);
-                let options = MeshOptions {
-                    drape: photo,
-                    facades: layers.facades,
-                    coastal: layers.advanced,
-                    show_all: !layers.maritime,
+                let build = || {
+                    let shore = shore.unwrap_or_else(|| Arc::new(Shoreline::new(&tile, 0.)));
+                    let photo = fetch_photo && tile.heights.iter().flatten().any(|h| *h >= 0.);
+                    let vegetation = fetch_mask && tile.heights.iter().flatten().any(|h| *h > 0.5);
+                    let options = MeshOptions {
+                        drape: photo,
+                        facades: layers.facades,
+                        coastal: layers.advanced,
+                        show_all: !layers.maritime,
+                    };
+                    let meshes = tile.render_meshes(step, options);
+                    Prepared {
+                        shore,
+                        photo,
+                        vegetation,
+                        issued,
+                        transferred,
+                        fallback,
+                        meshes: meshes.into_iter().map(Batch::from).collect(),
+                        tile,
+                        step,
+                    }
                 };
-                let meshes = tile.render_meshes(step, options);
-                Ok(Prepared {
-                    shore,
-                    photo,
-                    vegetation,
-                    issued,
-                    transferred,
-                    fallback,
-                    meshes: meshes.into_iter().map(Batch::from).collect(),
-                    tile,
-                    step,
-                })
+                Ok(queue.prepare(build).await)
             }),
         );
     }
@@ -642,7 +672,12 @@ fn stream(
         remove(&mut commands, loaded, id);
     }
 
-    let mut pass = detail::Pass::new(loaded, config.cpu_bytes - cpu, config.gpu_bytes - gpu);
+    let mut pass = detail::Pass::new(
+        loaded,
+        config.cpu_bytes - cpu,
+        config.gpu_bytes - gpu,
+        queue.clone(),
+    );
     for &(id, hidden, _) in priority {
         let Some(chunk) = loaded.get_mut(&id) else {
             continue;

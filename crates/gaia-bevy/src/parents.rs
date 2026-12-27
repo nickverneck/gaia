@@ -217,7 +217,7 @@ impl Parents {
                         },
                     ));
                 }
-            } else if self.jobs.is_empty() && !self.retry.contains_key(&key) {
+            } else if self.jobs.len() < queue::PREVIEW_SLOTS && !self.retry.contains_key(&key) {
                 let path = format!("{}/parents/{key}.json.gz", config.directory);
                 let members = index.parents[key]
                     .iter()

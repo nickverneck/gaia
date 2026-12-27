@@ -97,6 +97,13 @@ fn main() {
     if std::env::var_os("GAIA_TRAVERSE").is_some() {
         app.add_systems(Update, traverse.before(navigate));
     }
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(
+        Update,
+        |tracking: Res<Tracking>, mut budget: ResMut<gaia_bevy::BrowserBudget>| {
+            budget.0 = std::time::Duration::from_millis(if tracking.immersive { 3 } else { 8 });
+        },
+    );
     app.run();
 }
 
@@ -386,8 +393,12 @@ fn report(
     #[cfg(target_arch = "wasm32")]
     {
         let stats = js_sys::Object::new();
+        let [decode, largest, mesh] = terrain.browser_work_ms();
         let _ = js_sys::Reflect::set(&stats, &"depth".into(), &(*depth).into());
         for (key, value) in [
+            ("decodeMs", decode),
+            ("largestDecodeMs", largest),
+            ("meshMs", mesh),
             ("pendingTerrain", terrain.pending_terrain() as f64),
             ("pendingDetail", terrain.pending_detail() as f64),
             ("photos", terrain.photo_count() as f64),

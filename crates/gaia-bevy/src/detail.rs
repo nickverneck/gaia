@@ -84,6 +84,7 @@ impl Details {
 }
 
 pub(super) struct Pass {
+    queue: queue::LeafQueue,
     images: usize,
     masks: usize,
     pub cpu: usize,
@@ -92,11 +93,16 @@ pub(super) struct Pass {
     pub failures: usize,
 }
 impl Pass {
-    pub fn new(loaded: &BTreeMap<usize, Chunk>, cpu: usize, gpu: usize) -> Self {
-        let slots = if cfg!(target_arch = "wasm32") { 2 } else { 3 };
+    pub fn new(
+        loaded: &BTreeMap<usize, Chunk>,
+        cpu: usize,
+        gpu: usize,
+        queue: queue::LeafQueue,
+    ) -> Self {
         let mut pass = Self {
-            images: slots,
-            masks: slots,
+            queue,
+            images: queue::LEAF_SLOTS,
+            masks: queue::LEAF_SLOTS,
             cpu,
             gpu,
             transferred: 0,
@@ -131,8 +137,8 @@ impl Pass {
         if let Some((image, n)) = d.image.advance(&mut self.images, || {
             let path = format!("{dir}/imagery/{id}");
             let server = server.clone();
-            AsyncComputeTaskPool::get()
-                .spawn(async move { surface::photo(&server, &path, bc1).await })
+            let queue = self.queue.clone();
+            AsyncComputeTaskPool::get().spawn(async move { queue.photo(&server, &path, bc1).await })
         }) {
             self.transferred += n;
             if let Some(image) = image {
@@ -169,7 +175,8 @@ impl Pass {
         if let Some(bytes) = d.mask.advance(&mut self.masks, || {
             let path = format!("{dir}/imagery/{id}.ndvi.raw");
             let server = server.clone();
-            AsyncComputeTaskPool::get().spawn(async move { read(&server, &path).await.ok() })
+            let queue = self.queue.clone();
+            AsyncComputeTaskPool::get().spawn(async move { queue.mask(&server, &path).await })
         }) {
             self.transferred += bytes.as_ref().map_or(0, Vec::len);
             d.ndvi = bytes.filter(|v| v.len() == 4096);
@@ -297,7 +304,7 @@ mod tests {
         let ground = chunk.ground.clone().unwrap();
         terrain.loaded.insert(0, chunk);
         for (cpu, gpu) in [(4096, 1 << 20), (0, 0)] {
-            let mut pass = Pass::new(&terrain.loaded, cpu, gpu);
+            let mut pass = Pass::new(&terrain.loaded, cpu, gpu, terrain.queue.clone());
             pass.update(
                 terrain.loaded.get_mut(&0).unwrap(),
                 &server,

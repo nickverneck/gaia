@@ -26,3 +26,8 @@ bevy = { version = "=0.20.1", default-features = false, features = ["bevy_log", 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+async-lock = "3.5"
+
+[dev-dependencies]
+async-lock = "3.5"

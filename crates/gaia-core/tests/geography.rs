@@ -331,6 +331,11 @@ fn decoded_leaf_keeps_source_values_and_releases_array_slack() {
     encoder.write_all(&json).unwrap();
     let mut bytes = encoder.finish().unwrap();
     let tile = Tile::decode(&bytes).unwrap();
+    let inflated = Tile::decode_json(json.clone()).unwrap();
+    assert_eq!(serde_json::to_vec(&inflated).unwrap(), json);
+    let mut invalid = source.clone();
+    invalid.features[0].roof[0] = 300;
+    assert!(Tile::decode_json(serde_json::to_vec(&invalid).unwrap()).is_err());
     assert_eq!(serde_json::to_vec(&tile).unwrap(), json);
     // Cloning vectors only copies the live elements.
     assert_eq!(tile.resident_bytes(), tile.clone().resident_bytes());

@@ -2795,6 +2795,7 @@ dependencies = [
 name = "gaia-bevy"
 version = "0.1.0"
 dependencies = [
+ "async-lock",
  "bevy",
  "bevy_wxr",
  "flate2",
@@ -2805,6 +2806,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "zune-core",
  "zune-jpeg",
 ]

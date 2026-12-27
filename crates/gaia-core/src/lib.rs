@@ -173,13 +173,20 @@ pub struct Boundary {
     pub spacing_m: [f64; 2],
 }
 impl Tile {
+    pub const MAX_JSON_BYTES: usize = 32 * 1024 * 1024;
+
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let mut data = Vec::new();
         flate2::bufread::GzDecoder::new(bytes)
-            .take(32 * 1024 * 1024 + 1)
+            .take(Self::MAX_JSON_BYTES as u64 + 1)
             .read_to_end(&mut data)
             .map_err(|e| e.to_string())?;
-        if data.len() > 32 * 1024 * 1024 {
+        Self::decode_json(data)
+    }
+
+    /// Use the same validation for a transport that already inflated the leaf.
+    pub fn decode_json(data: Vec<u8>) -> Result<Self, String> {
+        if data.len() > Self::MAX_JSON_BYTES {
             return Err("tile too large".into());
         }
         let mut t: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;

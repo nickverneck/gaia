@@ -142,8 +142,9 @@ def classify(tags):
 
 
 class Extract(osmium.SimpleHandler):
-    def __init__(self):
+    def __init__(self, bounds=BOUNDS):
         super().__init__()
+        self.bounds = bounds
         self.rows = []
 
     def way(self, way):
@@ -160,9 +161,13 @@ class Extract(osmium.SimpleHandler):
         if kind == "building" and not area:
             return
         geom = Polygon(points) if area else LineString(points)
-        if not geom.is_valid or not geom.intersects(BOUNDS):
+        if not geom.is_valid or not geom.intersects(self.bounds):
             return
-        parts = [geom] if BOUNDS.covers(geom) else get_parts(geom.intersection(BOUNDS))
+        parts = (
+            [geom]
+            if self.bounds.covers(geom)
+            else get_parts(geom.intersection(self.bounds))
+        )
         for i, part in enumerate(parts):
             if part.is_empty or part.geom_type != geom.geom_type:
                 continue

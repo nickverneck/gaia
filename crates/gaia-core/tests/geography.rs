@@ -263,3 +263,18 @@ fn fine_coastal_island_inside_one_coarse_cell_and_manifold_seams() {
         assert_eq!(tile.sample(p), Some(h));
     }
 }
+
+#[test]
+fn canopy_is_nested_repeatable_and_excludes_water() {
+    let mut t = fixture();
+    assert!(t.canopy(&[0; 4096], 1).is_none());
+    let mask = [180; 4096];
+    let dense = t.canopy(&mask, 1).unwrap();
+    assert_eq!(dense.positions, t.canopy(&mask, 1).unwrap().positions);
+    let mid = t.canopy(&mask, 2).unwrap();
+    assert!(mid.positions.len() < dense.positions.len());
+    assert!(mid.positions.iter().all(|v| dense.positions.contains(v)));
+    assert!(t.canopy(&mask, 4).is_none());
+    t.heights.fill(Some(-1.));
+    assert!(t.canopy(&mask, 1).is_none());
+}

@@ -270,3 +270,65 @@ impl Tile {
             .collect()
     }
 }
+
+impl Tile {
+    /// Sparse illustrative canopy from a north-up 64² greenness mask. Use a
+    /// nested subset at step 2 and rely on imagery alone in the distance.
+    pub fn canopy(&self, ndvi: &[u8], step: usize) -> Option<Geometry> {
+        if ndvi.len() != 4096 || !matches!(step, 1 | 2) || self.datum != "MSL" {
+            return None;
+        }
+        let mut g = Geometry::new(Kind::Vegetation);
+        let mut state = (self.center.lat.to_bits() ^ self.center.lon.to_bits().rotate_left(13)) | 1;
+        let mut random = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (state >> 32) as u32
+        };
+        let b = self.bounds;
+        // One candidate per 4x4 block. Skip weak greenness and isolated pixels.
+        for y in (0..64).step_by(4) {
+            for x in (0..64).step_by(4) {
+                let seed = random();
+                let u = x + 1 + (seed as usize & 1);
+                let v = y + 1 + ((seed >> 1) as usize & 1);
+                let i = v * 64 + u;
+                if ndvi[i] < 163
+                    || [i - 1, i + 1, i - 64, i + 64]
+                        .iter()
+                        .filter(|&&j| ndvi[j] >= 156)
+                        .count()
+                        < 2
+                    || (step == 2 && seed & 12 != 0)
+                {
+                    continue;
+                }
+                let p = Geo::new(
+                    b.north + (b.south - b.north) * (v as f64 + 0.5) / 64.,
+                    b.west + (b.east - b.west).rem_euclid(360.) * (u as f64 + 0.5) / 64.,
+                    0.,
+                );
+                let Some(h) = self.sample(p).filter(|h| *h > 0.5) else {
+                    continue;
+                };
+                let base = Vec3::from(Geo { h, ..p }.local(self.center));
+                let height = 6. + ((seed >> 8) % 60) as f32 * 0.1;
+                let width = height * 0.43;
+                let tint = 0.68 + ((seed >> 16) % 40) as f32 * 0.01;
+                // Expand one common crown topology into a single batch per tile.
+                let k = g.positions.len() as u32;
+                for d in [Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z] {
+                    g.positions
+                        .push((base + d * width + Vec3::Y * height * 0.55).to_array());
+                }
+                g.positions.push((base + Vec3::Y * height).to_array());
+                g.positions.push((base - Vec3::Y * 1.5).to_array());
+                for a in 0..4 {
+                    let b = (a + 1) % 4;
+                    g.indices.extend([k + a, k + 4, k + b, k + a, k + b, k + 5]);
+                }
+                g.color.extend([[tint, tint, 0.75 * tint, 1.]; 6]);
+            }
+        }
+        (!g.indices.is_empty()).then(|| g.finish())
+    }
+}

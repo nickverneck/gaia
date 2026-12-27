@@ -88,6 +88,7 @@ pub struct Observer {
 }
 
 struct Chunk {
+    ndvi: Option<Arc<[u8]>>,
     shore: Arc<Shoreline>,
     photo: Option<(Handle<Image>, usize)>,
     tile: Arc<Tile>,
@@ -100,6 +101,7 @@ struct Chunk {
     placement: Option<(Geo, bool)>,
 }
 struct Prepared {
+    ndvi: Option<Arc<[u8]>>,
     shore: Arc<Shoreline>,
     photo: Option<Image>,
     reused: Option<(Handle<Image>, usize)>,
@@ -294,7 +296,10 @@ fn upload(
     let mut chunk = Chunk {
         gpu: photo.as_ref().map_or(0, |(_, n)| *n),
         photo,
-        cpu: data.tile.resident_bytes() + data.shore.resident_bytes(),
+        cpu: data.tile.resident_bytes()
+            + data.shore.resident_bytes()
+            + data.ndvi.as_ref().map_or(0, |v| v.len()),
+        ndvi: data.ndvi,
         shore: data.shore,
         entities: Vec::new(),
         placement: None,
@@ -528,6 +533,8 @@ fn stream(
         let cache = old.map(|c| (c.tile.clone(), c.shore.clone()));
         let reused = old.and_then(|c| c.photo.clone());
         let image_path = format!("{}/imagery/{}", config.directory, e.id);
+        let mut ndvi = old.and_then(|c| c.ndvi.clone());
+        let fetch_mask = source.is_some() && layers.vegetation && old.is_none();
         let fetch_photo = source.is_some() && layers.imagery && old.is_none();
         let server = server.clone();
         let dir = if corrected.contains(&id) {
@@ -562,20 +569,34 @@ fn stream(
                 } else {
                     None
                 };
+                if fetch_mask
+                    && tile.heights.iter().flatten().any(|h| *h > 0.5)
+                    && let Ok(bytes) = read(&server, &format!("{image_path}.ndvi.raw")).await
+                {
+                    transferred += bytes.len();
+                    if bytes.len() == 4096 {
+                        ndvi = Some(Arc::from(bytes));
+                    }
+                }
                 let options = MeshOptions {
                     drape: photo.is_some() || reused.is_some(),
                     facades: layers.facades,
                     coastal: layers.advanced,
                     show_all: !layers.maritime,
                 };
+                let mut meshes = tile.render_meshes(step, options);
+                if let Some(g) = ndvi.as_ref().and_then(|v| tile.canopy(v, step)) {
+                    meshes.push(g);
+                }
                 Ok(Prepared {
+                    ndvi,
                     shore,
                     photo,
                     reused,
                     issued,
                     transferred,
                     fallback,
-                    meshes: tile.render_meshes(step, options),
+                    meshes,
                     tile,
                     step,
                 })

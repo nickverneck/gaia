@@ -315,3 +315,25 @@ fn cached_grid_projection_matches_pointwise_enu_across_dateline_and_poles() {
         }
     }
 }
+
+#[test]
+fn decoded_leaf_keeps_source_values_and_releases_array_slack() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    let mut source = fixture();
+    source.heights[39] = None;
+    source.features[0]
+        .visuals
+        .push(Visual::TexturedMesh("roof.glb".into()));
+    let json = serde_json::to_vec(&source).unwrap();
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&json).unwrap();
+    let mut bytes = encoder.finish().unwrap();
+    let tile = Tile::decode(&bytes).unwrap();
+    assert_eq!(serde_json::to_vec(&tile).unwrap(), json);
+    // Cloning vectors only copies the live elements.
+    assert_eq!(tile.resident_bytes(), tile.clone().resident_bytes());
+    bytes.pop();
+    assert!(Tile::decode(&bytes).is_err());
+}

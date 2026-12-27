@@ -1,0 +1,12 @@
+{"build": "before", "run": 1, "peak_rss_kib": 641224, "cpu_s": 7.637, "median_ms": 3.974, "p95_ms": 5.819, "p99_ms": 14.845, "max_ms": 17.468, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "after", "run": 1, "peak_rss_kib": 630096, "cpu_s": 7.294, "median_ms": 3.911, "p95_ms": 4.795, "p99_ms": 5.989, "max_ms": 7.136, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "after", "run": 2, "peak_rss_kib": 672308, "cpu_s": 7.098, "median_ms": 3.835, "p95_ms": 4.566, "p99_ms": 5.786, "max_ms": 6.773, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "before", "run": 2, "peak_rss_kib": 640480, "cpu_s": 7.038, "median_ms": 3.816, "p95_ms": 4.604, "p99_ms": 5.27, "max_ms": 6.456, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "before", "run": 3, "peak_rss_kib": 638244, "cpu_s": 7.327, "median_ms": 3.887, "p95_ms": 4.611, "p99_ms": 5.901, "max_ms": 6.472, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "after", "run": 3, "peak_rss_kib": 647308, "cpu_s": 7.387, "median_ms": 3.874, "p95_ms": 4.552, "p99_ms": 5.569, "max_ms": 6.918, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "after", "run": 4, "peak_rss_kib": 626308, "cpu_s": 7.203, "median_ms": 3.893, "p95_ms": 4.722, "p99_ms": 5.606, "max_ms": 6.348, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "before", "run": 4, "peak_rss_kib": 635808, "cpu_s": 7.811, "median_ms": 3.834, "p95_ms": 4.537, "p99_ms": 5.606, "max_ms": 6.707, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "before", "run": 5, "peak_rss_kib": 644500, "cpu_s": 7.415, "median_ms": 3.813, "p95_ms": 4.795, "p99_ms": 9.827, "max_ms": 14.141, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "after", "run": 5, "peak_rss_kib": 624444, "cpu_s": 7.331, "median_ms": 3.948, "p95_ms": 4.73, "p99_ms": 5.482, "max_ms": 6.346, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "before", "run": "median", "peak_rss_kib": 640480, "cpu_s": 7.415, "median_ms": 3.834, "p95_ms": 4.611, "p99_ms": 5.901, "max_ms": 6.707, "loads": 109, "evictions": 45, "rebakes": 11}
+{"build": "after", "run": "median", "peak_rss_kib": 630096, "cpu_s": 7.294, "median_ms": 3.893, "p95_ms": 4.722, "p99_ms": 5.606, "max_ms": 6.773, "loads": 109, "evictions": 45, "rebakes": 11}

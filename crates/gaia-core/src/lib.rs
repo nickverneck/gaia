@@ -2,10 +2,12 @@
 mod geo;
 mod index;
 mod mesh;
+mod shore;
 pub use geo::*;
 pub use index::SpatialIndex;
 pub use mesh::Geometry;
 use serde::{Deserialize, Serialize};
+pub use shore::Shoreline;
 use std::io::Read;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,6 +23,8 @@ pub struct Source {
     pub crs: String,
     pub datum: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bc1: bool,
     #[serde(default)]
     pub horizontal_accuracy_m: Option<f64>,
     #[serde(default)]

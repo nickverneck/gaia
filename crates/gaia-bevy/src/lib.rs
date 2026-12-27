@@ -39,7 +39,11 @@ impl Default for Layers {
         }
     }
 }
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 
 #[derive(Resource, Clone)]
 pub struct GaiaPlugin {
@@ -110,7 +114,8 @@ struct Prepared {
 type Job<T> = Task<Result<T, String>>;
 #[derive(Resource, Default)]
 pub struct Terrain {
-    loading: Option<Job<Atlas>>,
+    loading: Option<Job<(Atlas, BTreeSet<usize>)>>,
+    corrected: BTreeSet<usize>,
     atlas: Option<Atlas>,
     spatial: gaia_core::SpatialIndex,
     pub requests: u64,
@@ -185,13 +190,49 @@ async fn fetch_tile(server: &AssetServer, path: &str) -> Result<(Arc<Tile>, usiz
     Ok((Arc::new(tile), bytes.len()))
 }
 
+fn merge(base: &[u8], overlay: Option<&[u8]>) -> Result<(Atlas, BTreeSet<usize>), String> {
+    use sha2::{Digest, Sha256};
+    let mut index = Atlas::decode(base)?;
+    let mut changed = BTreeSet::new();
+    if let Some(bytes) = overlay {
+        let message: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        if message["base_sha256"] != format!("{:x}", Sha256::digest(base)) {
+            return Err("corrections refer to a different base index".into());
+        }
+        let overlay = Atlas::decode(bytes)?;
+        for entry in overlay.tiles {
+            let i = index
+                .tiles
+                .iter()
+                .position(|t| t.id == entry.id)
+                .ok_or("unknown correction tile")?;
+            let t = &index.tiles[i];
+            if !changed.insert(i) || t.center != entry.center || t.bounds != entry.bounds {
+                return Err("duplicate or displaced correction tile".into());
+            }
+            index.tiles[i] = entry;
+        }
+        index.sources.extend(overlay.sources);
+    }
+    Ok((index, changed))
+}
+
 fn load_index(server: Res<AssetServer>, config: Res<GaiaPlugin>, mut terrain: ResMut<Terrain>) {
     let server = server.clone();
     let path = format!("{}/index.json", config.directory);
-    terrain.loading = Some(
-        AsyncComputeTaskPool::get()
-            .spawn(async move { Atlas::decode(&read(&server, &path).await?) }),
-    );
+    let patch = config
+        .layers
+        .corrections
+        .then(|| format!("{}/corrections/index.json", config.directory));
+    terrain.loading = Some(AsyncComputeTaskPool::get().spawn(async move {
+        let base = read(&server, &path).await?;
+        let overlay = match patch {
+            Some(name) => Some(read(&server, &name).await?),
+            None => None,
+        };
+        merge(&base, overlay.as_deref())
+    }));
 }
 fn finish_index(mut commands: Commands, mut terrain: ResMut<Terrain>) {
     let Some(result) = terrain.loading.as_mut().and_then(check_ready) else {
@@ -199,7 +240,8 @@ fn finish_index(mut commands: Commands, mut terrain: ResMut<Terrain>) {
     };
     terrain.loading = None;
     match result {
-        Ok(index) => {
+        Ok((index, changed)) => {
+            terrain.corrected = changed;
             let p = index.start;
             commands.insert_resource(Observer {
                 position: p,
@@ -344,6 +386,7 @@ fn stream(
     let Terrain {
         atlas,
         spatial,
+        corrected,
         requests,
         cache_hits,
         evictions,
@@ -487,8 +530,13 @@ fn stream(
         let image_path = format!("{}/imagery/{}", config.directory, e.id);
         let fetch_photo = source.is_some() && layers.imagery && old.is_none();
         let server = server.clone();
-        let path = format!("{}/{}.json.gz", config.directory, e.id);
-        let backup = format!("{}/fallback/{}.json.gz", config.directory, e.id);
+        let dir = if corrected.contains(&id) {
+            format!("{}/corrections", config.directory)
+        } else {
+            config.directory.clone()
+        };
+        let path = format!("{}/{}.json.gz", dir, e.id);
+        let backup = format!("{}/fallback/{}.json.gz", dir, e.id);
         let issued = time.elapsed_secs_f64();
         jobs.insert(
             id,

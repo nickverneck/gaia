@@ -18,6 +18,7 @@ pub fn load(dir: &Path, e: &Entry) -> Result<Tile> {
 
 pub fn validate(dir: &Path, w: &World) -> Result<()> {
     let mut ids = BTreeSet::new();
+    let mut features = BTreeSet::new();
     let mut histogram = BTreeMap::new();
     let mut edges = BTreeMap::new();
     let mut pairs = 0;
@@ -32,7 +33,32 @@ pub fn validate(dir: &Path, w: &World) -> Result<()> {
                 && t.datum == "MSL"
                 && sources.contains(t.source.as_str())
         );
+        let file = dir.join("fallback").join(format!("{}.json.gz", e.id));
+        let backup = Tile::decode(&fs::read(file)?).map_err(anyhow::Error::msg)?;
+        ensure!(
+            backup.features.is_empty()
+                && backup.center == t.center
+                && backup.heights == t.heights
+                && backup.bounds == t.bounds
+                && backup.datum == t.datum
+                && backup.source == t.source,
+            "fallback differs from primary terrain {}",
+            e.id
+        );
         for f in &t.features {
+            features.insert(f.id.clone());
+            ensure!(
+                f.path.first().is_some_and(|p| e.bounds.uv(*p).is_some()),
+                "owner mismatch {}",
+                f.id
+            );
+            ensure!(
+                f.path
+                    .iter()
+                    .all(|p| p.ecef().distance(e.center.ecef()) <= e.radius),
+                "culling bound excludes {}",
+                f.id
+            );
             ensure!(!f.id.is_empty() && sources.contains(f.source.as_str()));
             *histogram.entry(f.kind).or_insert(0usize) += 1;
         }
@@ -69,6 +95,7 @@ pub fn validate(dir: &Path, w: &World) -> Result<()> {
             }
         }
     }
+    println!("{} distinct feature IDs", features.len());
     let h = Geo::new(21.3069, -157.8583, 0.);
     let s = Geo::new(37.7749, -122.4194, 0.);
     ensure!((h.distance(s) - 3857000.7810431216).abs() < 1e-5);

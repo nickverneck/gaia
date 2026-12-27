@@ -11,14 +11,26 @@ fn main() {
     let mut app = {
         let mut app = App::new();
         app.add_plugins((
-            DefaultPlugins.set(AssetPlugin {
-                file_path: std::env::current_dir()
-                    .unwrap()
-                    .join("assets")
-                    .to_string_lossy()
-                    .into_owned(),
-                ..default()
-            }),
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        present_mode: if std::env::var_os("GAIA_UNCAPPED").is_some() {
+                            bevy::window::PresentMode::AutoNoVsync
+                        } else {
+                            default()
+                        },
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(AssetPlugin {
+                    file_path: std::env::current_dir()
+                        .unwrap()
+                        .join("assets")
+                        .to_string_lossy()
+                        .into_owned(),
+                    ..default()
+                }),
             bevy_wxr::XrPlugin(bevy_wxr::Backend::Disabled),
         ));
         app
@@ -42,6 +54,10 @@ fn main() {
     if std::env::var_os("GAIA_CAPTURE").is_some() {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
             .add_systems(Update, capture);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("GAIA_TRAVERSE").is_some() {
+        app.add_systems(Update, traverse.before(navigate));
     }
     app.run();
 }
@@ -390,4 +406,51 @@ mod tests {
         let relative = transform.transform_point(Vec3::from_array(point.local(tile)));
         assert!(relative.distance(Vec3::from_array(point.local(new))) < 0.001);
     }
+}
+
+/// Fixed spatial step for comparing streaming runs. Frame rate is unconstrained
+/// by this test. Wall-clock travel speed therefore depends on the GPU/host.
+#[cfg(not(target_arch = "wasm32"))]
+fn traverse(
+    mut obs: Option<ResMut<Observer>>,
+    terrain: Res<Terrain>,
+    mut frames: Local<Vec<f64>>,
+    time: Res<Time<Real>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(obs) = obs.as_mut() else { return };
+    if frames.is_empty() {
+        if terrain.in_flight() != 0 || terrain.tile_count() == 0 {
+            return;
+        }
+        frames.reserve(361);
+        frames.push(0.);
+    } else {
+        frames.push(time.delta_secs_f64() * 1000.);
+    }
+    if frames.len() <= 360 {
+        obs.position = obs.position.offset(10., 0., 0.);
+        return;
+    }
+    let samples = &mut frames[1..];
+    samples.sort_by(f64::total_cmp);
+    println!(
+        "360 frames, 3600 m east, {:.6} {:.6}, median/p95/p99/max {:.3}/{:.3}/{:.3}/{:.3} ms",
+        obs.position.lat, obs.position.lon, samples[179], samples[341], samples[356], samples[359]
+    );
+    println!(
+        "Including initial fill: {} completed loads, {} evictions, {} LOD rebuilds, {} failures, {} fallback tiles, {} of {} requested tile-frames resident, {} bytes in {:.3}s, mean/max latency {:.3}/{:.3} ms",
+        terrain.loads,
+        terrain.evictions,
+        terrain.rebakes,
+        terrain.failures,
+        terrain.fallbacks,
+        terrain.cache_hits,
+        terrain.requests,
+        terrain.bytes_read,
+        time.elapsed_secs_f64(),
+        terrain.load_seconds * 1000. / terrain.loads.max(1) as f64,
+        terrain.max_load_seconds * 1000.
+    );
+    exit.write(AppExit::Success);
 }

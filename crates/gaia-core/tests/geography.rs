@@ -165,3 +165,39 @@ fn horizon_and_lod_hysteresis() {
     assert_eq!(e.lod(sea, 1, 900.), 4);
     assert_eq!(e.lod(e.center, 4, 900.), 1);
 }
+
+#[test]
+fn hierarchy_matches_flat_culling_across_dateline() {
+    let entries: Vec<_> = (-80..=80)
+        .map(|x| {
+            let center = Geo::new(75., 180. + x as f64 * 0.01, 0.);
+            Entry {
+                center,
+                bounds: fixture().bounds,
+                error: 1.,
+                id: x.to_string(),
+                top: (x * x % 37) as f64,
+                radius: 200.,
+                bytes: 40,
+            }
+        })
+        .collect();
+    let tree = SpatialIndex::new(&entries);
+    for eye in [Geo::new(75., 179.96, 1.), Geo::new(75., -179.89, 10.)] {
+        let mut actual = vec![];
+        let frustum = |p: [f32; 3], r: f32| p[0] + r >= 0.;
+        tree.visit(eye, eye, frustum, |i, visible, _| actual.push((i, visible)));
+        actual.sort();
+        let expected: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                let visible = frustum(e.center.local(eye), e.radius as f32);
+                (e.visible(eye)
+                    && (visible || e.center.ecef().distance(eye.ecef()) <= 2.5 * e.radius))
+                    .then_some((i, visible))
+            })
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}

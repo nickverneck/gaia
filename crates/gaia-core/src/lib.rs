@@ -1,7 +1,9 @@
 //! Engine-independent geographic package, queries and local geometry.
 mod geo;
+mod index;
 mod mesh;
 pub use geo::*;
+pub use index::SpatialIndex;
 pub use mesh::Geometry;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -70,10 +72,13 @@ pub struct Entry {
     pub top: f64,
     pub bounds: Bounds,
 }
+fn horizon(h: f64) -> f64 {
+    (h.max(0.) * (12800000. + h.max(0.))).sqrt()
+}
 impl Entry {
     pub fn visible(&self, observer: Geo) -> bool {
         // Conservative tangent distance using an upper bound on WGS84 curvature radii.
-        let horizon = |h: f64| (h.max(0.) * (12800000. + h.max(0.))).sqrt();
+
         observer.ecef().distance(self.center.ecef())
             <= self.radius + horizon(observer.h) + horizon(self.top)
     }

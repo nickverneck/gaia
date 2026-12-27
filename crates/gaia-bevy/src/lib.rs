@@ -65,6 +65,7 @@ struct Chunk {
     placement: Option<(Geo, bool)>,
 }
 struct Prepared {
+    issued: f64,
     transferred: usize,
     fallback: bool,
     tile: Arc<Tile>,
@@ -77,6 +78,14 @@ type Job<T> = Task<Result<T, String>>;
 pub struct Terrain {
     loading: Option<Job<Atlas>>,
     atlas: Option<Atlas>,
+    spatial: gaia_core::SpatialIndex,
+    pub requests: u64,
+    pub cache_hits: u64,
+    pub evictions: u64,
+    pub loads: u64,
+    /// Request to completion observed by the main schedule, including frame quantization.
+    pub load_seconds: f64,
+    pub max_load_seconds: f64,
     loaded: BTreeMap<usize, Chunk>,
     jobs: BTreeMap<usize, Job<Prepared>>,
     retry: BTreeMap<usize, f64>,
@@ -158,6 +167,7 @@ fn finish_index(mut commands: Commands, mut terrain: ResMut<Terrain>) {
                 origin: Geo::new(p.lat, p.lon, 0.),
                 debug_lod: false,
             });
+            terrain.spatial = gaia_core::SpatialIndex::new(&index.tiles);
             terrain.atlas = Some(index);
         }
         Err(error) => {
@@ -258,6 +268,13 @@ fn stream(
 ) {
     let Terrain {
         atlas,
+        spatial,
+        requests,
+        cache_hits,
+        evictions,
+        loads,
+        load_seconds,
+        max_load_seconds,
         loaded,
         jobs,
         retry,
@@ -284,24 +301,20 @@ fn stream(
     }
     let mut head = observer.position;
     head.h += 1.6;
-    for (id, e) in index.tiles.iter().enumerate() {
-        if !e.visible(head) {
-            continue;
-        }
-        let center = Vec3::from_array(e.center.local(observer.origin));
-        let sphere = Sphere {
-            center: center.into(),
-            radius: e.radius as f32,
-        };
-        let distance = Vec3::from_array(e.center.local(observer.position)).length();
-        let visible = eyes
-            .iter()
-            .any(|(c, f)| c.is_active && f.intersects_sphere(&sphere, false));
-        if visible || distance < 2.5 * sphere.radius {
-            priority.push((id, !visible, distance));
-        }
-    }
-    priority.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)));
+    spatial.visit(
+        head,
+        observer.origin,
+        |center, radius| {
+            let sphere = Sphere {
+                center: Vec3::from(center).into(),
+                radius,
+            };
+            eyes.iter()
+                .any(|(c, f)| c.is_active && f.intersects_sphere(&sphere, false))
+        },
+        |id, visible, distance| priority.push((id, !visible, distance)),
+    );
+    priority.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)).then(a.0.cmp(&b.0)));
     priority.truncate(config.max_tiles);
     // Dropping the Bevy task cancels further processing. A fetch already
     // submitted to the browser may still complete at the transport layer.
@@ -312,6 +325,8 @@ fn stream(
     let mut admitted = Vec::new();
     for (id, hidden, _) in priority {
         let e = &index.tiles[id];
+        *requests += 1;
+        *cache_hits += u64::from(loaded.contains_key(&id));
         if let Some(result) = jobs.get_mut(&id).and_then(check_ready) {
             jobs.remove(&id);
             match result {
@@ -320,6 +335,10 @@ fn stream(
                         *rebakes += 1
                     } else {
                         *bytes_read += data.transferred;
+                        let seconds = time.elapsed_secs_f64() - data.issued;
+                        *loads += 1;
+                        *load_seconds += seconds;
+                        *max_load_seconds = max_load_seconds.max(seconds);
                         *fallbacks += usize::from(data.fallback);
                     }
                     remove(&mut commands, loaded, id);
@@ -382,6 +401,7 @@ fn stream(
         let server = server.clone();
         let path = format!("{}/{}.json.gz", config.directory, e.id);
         let backup = format!("{}/fallback/{}.json.gz", config.directory, e.id);
+        let issued = time.elapsed_secs_f64();
         jobs.insert(
             id,
             AsyncComputeTaskPool::get().spawn(async move {
@@ -399,6 +419,7 @@ fn stream(
                     },
                 };
                 Ok(Prepared {
+                    issued,
                     transferred,
                     fallback,
                     meshes: tile.meshes(step),
@@ -413,6 +434,7 @@ fn stream(
         .copied()
         .filter(|id| !admitted.contains(id))
         .collect();
+    *evictions += expired.len() as u64;
     for id in expired {
         remove(&mut commands, loaded, id)
     }

@@ -14,7 +14,7 @@ pub(super) struct Parents {
 }
 struct Preview {
     bytes: usize,
-    parts: Vec<(usize, Geometry)>,
+    parts: Vec<(usize, Batch)>,
 }
 struct Patch {
     leaf: usize,
@@ -55,7 +55,7 @@ fn decode(bytes: &[u8], members: Vec<(usize, gaia_core::Entry)>) -> Result<Previ
             source: String::new(),
         };
         let g = t.meshes(4).pop().ok_or("empty terrain preview")?;
-        meshes.push((id, g));
+        meshes.push((id, Batch::from(g)));
     }
     Ok(Preview {
         bytes: bytes.len(),
@@ -152,8 +152,7 @@ impl Parents {
                     }
                 };
                 self.transferred += data.bytes;
-                let cost = |g: &Geometry| g.positions.len() * 24 + g.indices.len() * 4;
-                let required = data.parts.iter().map(|(_, g)| cost(g)).sum::<usize>();
+                let required = data.parts.iter().map(|(_, g)| g.bytes).sum::<usize>();
                 let storage = data.parts.len() * size_of::<Patch>();
                 if required > gpu || storage > cpu {
                     self.retry.insert(key, now + 5.);
@@ -172,15 +171,12 @@ impl Parents {
                     .parts
                     .into_iter()
                     .map(|(leaf, g)| {
-                        let bytes = cost(&g);
-                        let triangles = g.indices.len() / 3;
-                        let mesh = Mesh::new(
-                            PrimitiveTopology::TriangleList,
-                            RenderAssetUsages::RENDER_WORLD,
-                        )
-                        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, g.positions)
-                        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, g.normals)
-                        .with_inserted_indices(Indices::U32(g.indices));
+                        let Batch {
+                            bytes,
+                            triangles,
+                            mesh,
+                            ..
+                        } = g;
                         let entity = commands
                             .spawn((
                                 Mesh3d(meshes.add(mesh)),
@@ -235,5 +231,77 @@ impl Parents {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gaia_core::{Bounds, Entry};
+    use std::io::Write;
+
+    fn entry() -> Entry {
+        Entry {
+            center: Geo::new(21.305, -157.865, 0.),
+            bounds: Bounds {
+                south: 21.30,
+                north: 21.31,
+                west: -157.87,
+                east: -157.86,
+            },
+            radius: 800.,
+            top: 10.,
+            error: 2.,
+            bytes: 1,
+            id: "d100_-15787_2130".into(),
+        }
+    }
+    fn compress(data: &[u8]) -> Vec<u8> {
+        let mut out = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+        out.write_all(data).unwrap();
+        out.finish().unwrap()
+    }
+    #[test]
+    fn preview_preserves_boundary_and_rejects_inconsistent_membership() {
+        let h: Vec<_> = (0..81)
+            .map(|i| {
+                let (x, y) = (i % 9, i / 9);
+                (x == 0 || x == 8 || y == 0 || y == 8 || x % 4 == y % 4 && x % 2 == 0).then_some(1.)
+            })
+            .collect();
+        let bytes = compress(&serde_json::to_vec(&[h]).unwrap());
+        let preview = decode(&bytes, vec![(0, entry())]).unwrap();
+        let batch = &preview.parts[0].1;
+        // 32 exterior nodes, centre node, 4 fan centres. No shared-edge duplicates.
+        assert_eq!(batch.mesh.count_vertices(), 37);
+        assert_eq!(batch.triangles, 40);
+        assert_eq!(batch.bytes, 37 * 16 + 40 * 6);
+        assert!(decode(&bytes, vec![]).is_err());
+        assert!(decode(&compress(b"[[1,2,3]]"), vec![(1, entry())]).is_err());
+    }
+
+    #[test]
+    fn corrections_require_exact_index_and_keep_tile_anchor() {
+        use sha2::{Digest, Sha256};
+        let mut world = Atlas {
+            parents: vec![vec![0]],
+            tiles: vec![entry()],
+            start: entry().center,
+            sources: vec![],
+            profile: "test".into(),
+        };
+        let base = serde_json::to_vec(&world).unwrap();
+        world.tiles[0].radius = 880.;
+        let mut patch = serde_json::to_value(&world).unwrap();
+        patch["base_sha256"] = format!("{:x}", Sha256::digest(&base)).into();
+        let bytes = serde_json::to_vec(&patch).unwrap();
+        let (merged, keys) = merge(&base, Some(&bytes)).unwrap();
+        assert_eq!(merged.tiles[0].radius, 880.);
+        assert_eq!(keys, BTreeSet::from([0]));
+        assert!(merge(&[base.clone(), vec![b' ']].concat(), Some(&bytes)).is_err());
+        patch["tiles"][0]["center"]["lat"] = 21.304.into();
+        assert!(merge(&base, Some(&serde_json::to_vec(&patch).unwrap())).is_err());
+        world.parents.push(vec![0]);
+        assert!(Atlas::decode(&serde_json::to_vec(&world).unwrap()).is_err());
     }
 }

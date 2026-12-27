@@ -110,7 +110,7 @@ struct Prepared {
     transferred: usize,
     fallback: bool,
     tile: Arc<Tile>,
-    meshes: Vec<Geometry>,
+    meshes: Vec<Batch>,
     step: usize,
 }
 
@@ -290,6 +290,48 @@ fn palette(kind: Kind, debug: bool, step: usize) -> Color {
     Color::srgb_u8(rgb[0], rgb[1], rgb[2])
 }
 
+/// Keep positions unquantized across tile seams. Compress display attributes
+/// and narrow indices in the same task that builds the geometry.
+struct Batch {
+    mesh: Mesh,
+    class: Kind,
+    bytes: usize,
+    triangles: usize,
+}
+impl From<Geometry> for Batch {
+    fn from(g: Geometry) -> Self {
+        let count = g.positions.len();
+        let triangles = g.indices.len() / 3;
+        let bytes = count * 16
+            + g.color.len() * 4
+            + g.uv.len() * 8
+            + g.indices.len() * if count <= 65535 { 2 } else { 4 };
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, g.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, g.normals);
+        mesh.compress_normals().expect("Gaia Float32x3 normals");
+        if !g.uv.is_empty() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, g.uv);
+        }
+        if !g.color.is_empty() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, g.color);
+            mesh.quantize_colors(bevy::mesh::AttributeQuantization::Unorm8)
+                .expect("Gaia Float32x4 colors");
+        }
+        mesh.insert_indices(Indices::U32(g.indices));
+        mesh.compress_indices();
+        Self {
+            mesh,
+            class: g.class,
+            triangles,
+            bytes,
+        }
+    }
+}
+
 fn upload(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -321,32 +363,14 @@ fn upload(
         debug,
     };
     for g in data.meshes {
-        if g.indices.is_empty() || g.class == Kind::Water {
-            continue;
-        }
-        chunk.gpu += g.positions.len() * 24 + g.indices.len() * 4;
-        chunk.triangles += g.indices.len() / 3;
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, g.positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, g.normals);
-        let mut texture = None;
-        if !g.uv.is_empty() {
-            chunk.gpu += g.uv.len() * 8;
-            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, g.uv);
-            if g.class == Kind::Building {
-                texture = Some(facade.clone());
-            } else if !debug {
-                texture = chunk.photo.as_ref().map(|(h, _)| h.clone());
-            }
-        }
-        if !g.color.is_empty() {
-            chunk.gpu += g.color.len() * 16;
-            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, g.color);
-        }
-        mesh.insert_indices(Indices::U32(g.indices));
+        chunk.gpu += g.bytes;
+        chunk.triangles += g.triangles;
+        let mesh = g.mesh;
+        let texture = match g.class {
+            Kind::Building if mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0) => Some(facade.clone()),
+            Kind::Terrain if !debug => chunk.photo.as_ref().map(|(h, _)| h.clone()),
+            _ => None,
+        };
         let material = StandardMaterial {
             base_color: if texture.is_some() {
                 Color::WHITE
@@ -621,7 +645,7 @@ fn stream(
                     issued,
                     transferred,
                     fallback,
-                    meshes,
+                    meshes: meshes.into_iter().map(Batch::from).collect(),
                     tile,
                     step,
                 })

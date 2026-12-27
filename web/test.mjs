@@ -7,7 +7,8 @@ url.searchParams.set("iwer", "");
 url.searchParams.set("scale", "0.35");
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  headless: !process.env.GAIA_HARDWARE,
+  args:process.env.GAIA_HARDWARE?["--enable-gpu","--use-angle=gl","--ignore-gpu-blocklist"]: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
 });
 const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
 const errors = [];

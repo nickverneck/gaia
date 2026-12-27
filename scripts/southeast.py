@@ -15,11 +15,10 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
+from data import DEM, MAP, RAW, Extract, acquired
 from PIL import Image
 from rasterio.windows import Window
 from shapely import box
-
-from data import DEM, MAP, RAW, Extract, acquired
 
 URL = DEM.replace("w158x00", "w157x75")
 HEADER = "2b570a448818a34d16da04695122d4e3f049b5e33daf28043aabb289c5db5dfa"
@@ -114,12 +113,18 @@ def stage(raw, cache):
         ranges_sha256=CHECKSUM,
     )
     del source["sha256"]
-    dem["id"]="dem-west"
+    dem["id"] = "dem-west"
     sources.append(source)
-    sources.append(dict(dem, id="dem", version="CUDEM 2021v1 mosaic dem-west + dem-east",
-                        coverage="W,S,E,N -157.95,21.25,-157.63,21.40",
-                        url="https://doi.org/10.25921/ds9v-ky35",
-                        sha256=hashlib.sha256((raw/"dem.f32").read_bytes()).hexdigest()))
+    sources.append(
+        dict(
+            dem,
+            id="dem",
+            version="CUDEM 2021v1 mosaic dem-west + dem-east",
+            coverage="W,S,E,N -157.95,21.25,-157.63,21.40",
+            url="https://doi.org/10.25921/ds9v-ky35",
+            sha256=hashlib.sha256((raw / "dem.f32").read_bytes()).hexdigest(),
+        )
+    )
     extract = Extract(bounds=box(-157.95, 21.25, -157.63, 21.4))
     extract.apply_file(str(RAW / MAP.split("/")[-1]), locations=True)
     extract.rows.sort(key=lambda row: row["id"])

@@ -73,12 +73,30 @@ PREFIXES = {
     ),
 }
 EAST_PREFIXES = {
-    'm_2115735_se_04_060_20221215.tif': (1761295, 'b3d7835c6fcd34d1bdccbc742cf8e6b49d63158effe1bfa78c24a0b9d08e98b7'),
-    'm_2115735_sw_04_060_20221215.tif': (5217629, 'c6bd1d5ab2d85d5cedea306bdcbb4c48923a52a5e92fe47def204435a6ba83a6'),
-    'm_2115743_ne_04_060_20221215.tif': (3354099, 'c69080588066e7ac4e7977c6446b471de6d9f04b1160d6603bf83d6ac50f2994'),
-    'm_2115743_nw_04_060_20221215.tif': (7339144, '8c4e42b6946f3230c815886d329c9802473dff6ecf96df83f9a3918b0bb33326'),
-    'm_2115743_se_04_060_20221129.tif': (4329504, '91e7454d31fb3ed31479f70c33b7b2ab479c527949e2d44b568b82c044eeb144'),
-    'm_2115743_sw_04_060_20221129.tif': (6495973, '259595793af295e1a623e941a8603513dc92aa3965c0357a62d9410541866871'),
+    "m_2115735_se_04_060_20221215.tif": (
+        1761295,
+        "b3d7835c6fcd34d1bdccbc742cf8e6b49d63158effe1bfa78c24a0b9d08e98b7",
+    ),
+    "m_2115735_sw_04_060_20221215.tif": (
+        5217629,
+        "c6bd1d5ab2d85d5cedea306bdcbb4c48923a52a5e92fe47def204435a6ba83a6",
+    ),
+    "m_2115743_ne_04_060_20221215.tif": (
+        3354099,
+        "c69080588066e7ac4e7977c6446b471de6d9f04b1160d6603bf83d6ac50f2994",
+    ),
+    "m_2115743_nw_04_060_20221215.tif": (
+        7339144,
+        "8c4e42b6946f3230c815886d329c9802473dff6ecf96df83f9a3918b0bb33326",
+    ),
+    "m_2115743_se_04_060_20221129.tif": (
+        4329504,
+        "91e7454d31fb3ed31479f70c33b7b2ab479c527949e2d44b568b82c044eeb144",
+    ),
+    "m_2115743_sw_04_060_20221129.tif": (
+        6495973,
+        "259595793af295e1a623e941a8603513dc92aa3965c0357a62d9410541866871",
+    ),
 }
 PIXELS, BORDER = 256, 2
 WEST, NORTH = -15795, 2140  # centidegrees
@@ -304,7 +322,11 @@ def main():
         action="store_true",
         help="Validate an existing TerraBake Honolulu world",
     )
-    p.add_argument("--southeast", action="store_true", help="Include the staged eastern coastal extension")
+    p.add_argument(
+        "--southeast",
+        action="store_true",
+        help="Include the staged eastern coastal extension",
+    )
     args = p.parse_args()
     global SIZE
     if args.southeast:

@@ -247,3 +247,14 @@ Keep terrain separate and include terrain.NOTICE.txt. The terrain
 notice credits public-domain USGS data and Copernicus WorldDEM-30
 under its own licence even though the latter supplied zero points.
 Check Mapterhorn's redistribution and commercial terms before release.
+
+### Map elevation verification
+
+Run `TERRA_TARGET=/mnt/games/gaia-build/terra scripts/terra-elevation.py`
+after a full terrain bake. Pillow decodes the original z15 WebP tiles.
+PROJ converts each 5 m local grid node back to geographic coordinates.
+The script samples the global pixel grid and compares decimetre checksums
+to the native CLI dumps. All 96 matched across 3,878,496 samples including
+shared edges. Height quantization error against the source interpolation
+was 0.0237974 m RMS and 0.05 m maximum. This says nothing about the
+absolute vertical datum or the accuracy of the underlying survey.

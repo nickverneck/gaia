@@ -25,7 +25,7 @@ impl Geometry {
     }
     fn finish(mut self) -> Self {
         let mut normals = vec![Vec3::ZERO; self.positions.len()];
-        for t in self.indices.chunks_exact(3) {
+        for t in self.indices.as_chunks::<3>().0 {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(self.positions[i as usize]));
             let n = (b - a).cross(c - a);
             for &i in t {
@@ -115,7 +115,7 @@ impl Tile {
                     let base = g.positions.len() as u32;
                     let roof = |p: Vec3| Vec3::new(p.x, top, p.z);
                     g.positions.extend(path.iter().map(|&p| roof(p).to_array()));
-                    for t in f.roof.chunks_exact(3) {
+                    for t in f.roof.as_chunks::<3>().0 {
                         let [a, b, c] = [t[0], t[1], t[2]].map(|i| path[i as usize]);
                         let mut tri = [base + t[0], base + t[1], base + t[2]];
                         if (b - a).cross(c - a).y < 0. {
@@ -123,15 +123,24 @@ impl Tile {
                         }
                         g.indices.extend(tri);
                     }
-                    let reverse = path
-                        .iter()
-                        .zip(path.iter().cycle().skip(1))
-                        .map(|(a, b)| a.cross(*b).y)
-                        .sum::<f32>()
-                        < 0.;
-                    for (&a, &b) in path.iter().zip(path.iter().cycle().skip(1)) {
-                        let (a, b) = if reverse { (b, a) } else { (a, b) };
-                        g.quad(a - Vec3::Y, b - Vec3::Y, roof(b), roof(a));
+                    let mut start = 0;
+                    for end in f.holes.iter().copied().chain(std::iter::once(path.len())) {
+                        let ring = &path[start..end];
+                        let reverse = ring
+                            .iter()
+                            .zip(ring.iter().cycle().skip(1))
+                            .map(|(a, b)| a.cross(*b).y)
+                            .sum::<f32>()
+                            < 0.;
+                        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                            let (a, b) = if reverse != (start != 0) {
+                                (b, a)
+                            } else {
+                                (a, b)
+                            };
+                            g.quad(a - Vec3::Y, b - Vec3::Y, roof(b), roof(a));
+                        }
+                        start = end;
                     }
                 }
                 Kind::Road | Kind::Bridge | Kind::Harbor => {
@@ -140,14 +149,17 @@ impl Tile {
                         Kind::Bridge => (4., 5.),
                         _ => (2., 1.5),
                     };
-                    for pair in path.windows(2) {
+                    for (i, pair) in path.windows(2).enumerate() {
                         let mut a = pair[0];
                         let mut b = pair[1];
-                        for p in [&mut a, &mut b] {
+                        for (j, p) in [(i, &mut a), (i + 1, &mut b)] {
                             p.y = if f.kind == Kind::Road {
-                                p.y + lift
+                                p.y + lift + f.offset_dm.get(j).copied().unwrap_or(0) as f32 * 0.1
                             } else {
-                                p.y.max(0.) + lift
+                                p.y.max(0.)
+                                    + f.offset_dm
+                                        .get(j)
+                                        .map_or(lift, |v| (*v as f32 * 0.1).max(0.35))
                             };
                         }
                         let side = (b - a).cross(Vec3::Y).normalize_or_zero() * half;

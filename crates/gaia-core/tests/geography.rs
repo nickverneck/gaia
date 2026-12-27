@@ -101,6 +101,8 @@ fn fixture() -> Tile {
             ],
             height: Some(5.),
             height_source: "test".into(),
+            holes: vec![],
+            offset_dm: vec![],
             roof: vec![0, 1, 2],
             visuals: vec![Visual::ProceduralMesh],
             max_step: 1,

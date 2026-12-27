@@ -121,6 +121,12 @@ pub struct Feature {
     pub path: Vec<Geo>,
     pub height: Option<f32>,
     pub height_source: String,
+    /// Interior ring start indices in path, for courtyards and water islands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<usize>,
+    /// Source transport grade relative to local ground, in decimetres.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offset_dm: Vec<i32>,
     pub roof: Vec<u32>,
     pub visuals: Vec<Visual>,
     pub max_step: usize,
@@ -164,6 +170,9 @@ impl Tile {
             || t.features.iter().any(|f| {
                 f.path.iter().any(|p| !p.valid())
                     || f.height.is_some_and(|h| !h.is_finite())
+                    || (!f.offset_dm.is_empty() && f.offset_dm.len() != f.path.len())
+                    || f.holes.iter().any(|&i| i == 0 || i >= f.path.len())
+                    || f.holes.windows(2).any(|p| p[0] >= p[1])
                     || !f.roof.len().is_multiple_of(3)
                     || f.roof.iter().any(|i| *i as usize >= f.path.len())
             })
@@ -188,6 +197,8 @@ impl Tile {
                         + f.height_source.capacity()
                         + f.path.capacity() * std::mem::size_of::<Geo>()
                         + f.roof.capacity() * 4
+                        + f.holes.capacity() * std::mem::size_of::<usize>()
+                        + f.offset_dm.capacity() * 4
                         + f.visuals.capacity() * std::mem::size_of::<Visual>()
                         + f.visuals
                             .iter()

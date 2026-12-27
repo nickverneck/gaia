@@ -58,6 +58,10 @@ struct Raw {
     #[serde(default)]
     height_source: u8,
     #[serde(default)]
+    holes: Vec<Vec<[f64; 2]>>,
+    #[serde(default)]
+    offset_dm: Vec<i32>,
+    #[serde(default)]
     levels: String,
 }
 trait Profile {
@@ -134,6 +138,20 @@ impl Raw {
         if self.points.is_empty() || (kind == Kind::Building && self.points.len() < 3) {
             return Ok(None);
         }
+        let mut holes = vec![];
+        for mut ring in self.holes {
+            if ring.first() == ring.last() {
+                ring.pop();
+            }
+            if ring.len() >= 3 {
+                holes.push(self.points.len());
+                self.points.extend(ring);
+            }
+        }
+        ensure!(
+            self.offset_dm.is_empty() || self.offset_dm.len() == self.points.len(),
+            "invalid grade"
+        );
         let path: Option<Vec<_>> = self
             .points
             .iter()
@@ -141,7 +159,7 @@ impl Raw {
             .collect();
         let Some(path) = path else { return Ok(None) };
         let roof = if kind == Kind::Building {
-            earcutr::earcut(self.points.as_flattened(), &[], 2)?
+            earcutr::earcut(self.points.as_flattened(), &holes, 2)?
                 .into_iter()
                 .map(|i| i as u32)
                 .collect()
@@ -178,7 +196,13 @@ impl Raw {
         };
         Ok(Some(Feature {
             id: self.id,
-            name: self.name,
+            name: if kind == Kind::Other {
+                self.kind
+            } else {
+                self.name
+            },
+            holes,
+            offset_dm: self.offset_dm,
             kind,
             path,
             source: source.into(),

@@ -60,21 +60,7 @@ fn main() -> Result<()> {
             let i = &mut index[row.layer as usize];
             let id = ids.get(&(row.name(), *i)).context("missing stable id")?;
             *i += 1;
-            let has = |kind| {
-                row.road
-                    .as_ref()
-                    .is_some_and(|r| r.spans.chunks_exact(4).any(|s| s[0] == kind))
-            };
-            let kind = match row.layer {
-                1 => "building",
-                2 if has(2) => continue,
-                2 if has(1) => "bridge",
-                2 => "road",
-                3 | 4 => "water",
-                5 | 6 => "vegetation",
-                _ => continue,
-            };
-            for part in row.parts.iter().filter(|p| p.role == 0) {
+            let project = |part: &terrabake_reader::Part| -> Result<Vec<[f64; 2]>> {
                 let mut points = Vec::new();
                 for [x, y] in &part.pts {
                     let mut p = (*x as f64 * unit, *y as f64 * unit, 0.);
@@ -82,9 +68,69 @@ fn main() -> Result<()> {
                     ensure!(p.0.is_finite() && p.1.is_finite());
                     points.push([p.0.to_degrees(), p.1.to_degrees()]);
                 }
-                let feature = json!({"id":format!("overture:{id}"),"kind":kind,"name":"","points":points,"height":row.height as f64*0.1,"height_source":row.source});
-                writeln!(out, "{feature}")?;
-                count += 1;
+                Ok(points)
+            };
+            let mut parts = row.parts.iter().peekable();
+            let mut offset = 0usize;
+            while let Some(part) = parts.next() {
+                ensure!(part.role == 0, "orphan hole");
+                let points = project(part)?;
+                let mut holes = vec![];
+                while let Some(hole) = parts.next_if(|p| p.role == 1) {
+                    holes.push(project(hole)?);
+                }
+                let mut emit = |kind: &str, path: &[[f64; 2]], elevations: &[i32]| -> Result<()> {
+                    let feature = json!({"id":format!("overture:{id}"),"kind":kind,"name":"","points":path,
+                        "holes":holes,"height":row.height as f64*0.1,"height_source":row.source,"offset_dm":elevations});
+                    writeln!(out, "{feature}")?;
+                    count += 1;
+                    Ok(())
+                };
+                if row.layer != 2 {
+                    let kind = match row.layer {
+                        1 => "building",
+                        3 | 4 => "water",
+                        5 | 6 => "vegetation",
+                        _ => continue,
+                    };
+                    emit(kind, &points, &[])?;
+                    continue;
+                }
+                // Span ends are vertex indices, so adjacent runs share an endpoint.
+                let road = row.road.as_ref().context("segment without attributes")?;
+                let class = |i: usize| {
+                    let active = |k| {
+                        road.spans
+                            .as_chunks::<4>()
+                            .0
+                            .any(|s| s[0] == k && s[2] as usize <= i && i < s[3] as usize)
+                    };
+                    if active(2) {
+                        "tunnel"
+                    } else if active(1) {
+                        "bridge"
+                    } else if row.kind == 2 {
+                        "rail"
+                    } else {
+                        "road"
+                    }
+                };
+                let mut start = 0;
+                while start + 1 < points.len() {
+                    let kind = class(offset + start);
+                    let mut end = start + 1;
+                    while end + 1 < points.len() && class(offset + end) == kind {
+                        end += 1;
+                    }
+                    let zs = if row.zs.is_empty() {
+                        &[][..]
+                    } else {
+                        &row.zs[offset + start..=offset + end]
+                    };
+                    emit(kind, &points[start..=end], zs)?;
+                    start = end;
+                }
+                offset += points.len();
             }
         }
     }

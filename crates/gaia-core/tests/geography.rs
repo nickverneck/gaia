@@ -231,3 +231,35 @@ fn photo_uv_and_stable_facade_leave_source_geometry_intact() {
     assert_eq!(walls.color.len(), walls.uv.len());
     assert_eq!(walls.color, t.render_meshes(4, opt)[1].color);
 }
+
+#[test]
+fn fine_coastal_island_inside_one_coarse_cell_and_manifold_seams() {
+    let mut tile = fixture();
+    tile.heights.fill(Some(-2.));
+    tile.heights[10] = Some(2.);
+    let p = Geo::new(0.00875, 0.00125, 0.);
+    let h = tile.sample(p).unwrap();
+    let summit = Geo { h, ..p }.local(tile.center);
+    assert!(!tile.meshes(4)[0].positions.contains(&summit));
+    for step in [1, 2, 4] {
+        let terrain = tile.render_meshes(
+            step,
+            MeshOptions {
+                coastal: true,
+                drape: true,
+                ..Default::default()
+            },
+        );
+        let g = &terrain[0];
+        assert!(g.positions.contains(&summit));
+        let mut edges = std::collections::BTreeMap::new();
+        for &[a, b, c] in g.indices.as_chunks::<3>().0 {
+            for (x, y) in [(a, b), (b, c), (c, a)] {
+                *edges.entry((x.min(y), x.max(y))).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(edges.values().filter(|&&n| n == 1).count(), 32);
+        assert!(edges.values().all(|&n| n <= 2));
+        assert_eq!(tile.sample(p), Some(h));
+    }
+}

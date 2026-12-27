@@ -83,20 +83,63 @@ impl Tile {
             }
             Some(lookup[i])
         };
+        // Keep the complete wet/dry contour, including narrow channels with
+        // equal-sign coarse corners. Treat holes identically to prevent bridging.
+        let side = n / step;
+        let mut fine = vec![false; side * side];
+        if options.coastal && step > 1 && self.datum == "MSL" {
+            for (i, flag) in fine.iter_mut().enumerate() {
+                let x = i % side * step;
+                let y = i / side * step;
+                let mut mask = 0u8;
+                for j in y..=y + step {
+                    for h in &self.heights[j * (n + 1) + x..=j * (n + 1) + x + step] {
+                        mask |= match h {
+                            None => 3,
+                            Some(h) if *h < 0. => 1,
+                            _ => 2,
+                        };
+                    }
+                }
+                *flag = mask == 3;
+            }
+        }
         for y in (0..n).step_by(step) {
             for x in (0..n).step_by(step) {
                 let r = x + step;
                 let b = y + step;
-                // Keep all four exterior edges at unit spacing for arbitrary neighbor LOD.
-                if step > 1 && (x == 0 || r == n || y == 0 || b == n) {
+                let i = y / step * side + x / step;
+                if fine[i] {
+                    for j in y..b {
+                        for k in x..r {
+                            if let (Some(a), Some(b), Some(c), Some(d)) = (
+                                vertex(k, j),
+                                vertex(k, j + 1),
+                                vertex(k + 1, j + 1),
+                                vertex(k + 1, j),
+                            ) {
+                                ground.indices.extend([a, b, c, a, c, d]);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                // A fan uses every fine edge node on both sides of a transition.
+                let split = [
+                    x == 0 || fine[i - 1],
+                    b == n || fine[i + side],
+                    r == n || fine[i + 1],
+                    y == 0 || fine[i - side],
+                ];
+                if step > 1 && split.contains(&true) {
                     let Some(m) = vertex(x + step / 2, y + step / 2) else {
                         continue;
                     };
                     for (outer, a, z) in [
-                        (x == 0, (x, y), (x, b)),
-                        (b == n, (x, b), (r, b)),
-                        (r == n, (r, b), (r, y)),
-                        (y == 0, (r, y), (x, y)),
+                        (split[0], (x, y), (x, b)),
+                        (split[1], (x, b), (r, b)),
+                        (split[2], (r, b), (r, y)),
+                        (split[3], (r, y), (x, y)),
                     ] {
                         let count = if outer { step } else { 1 };
                         let mut last = vertex(a.0, a.1);

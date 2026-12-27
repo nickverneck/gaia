@@ -547,6 +547,13 @@ fn stream(
     let mut cpu = 0;
     let mut gpu = 0;
     let mut admitted = Vec::new();
+    // Stagger the first material uploads. Filling the whole browser queue
+    // immediately puts several first-use rendering costs on the same frame.
+    let leaf_slots = if cfg!(target_arch = "wasm32") && *loads < 4 {
+        2
+    } else {
+        queue::LEAF_SLOTS
+    };
     for &(id, _, _) in priority {
         let e = &index.tiles[id];
         *requests += 1;
@@ -598,7 +605,7 @@ fn stream(
         }
         let old = loaded.get(&id);
         let step = e.lod(observer.position, old.map_or(1, |c| c.step), pixels);
-        if jobs.len() >= queue::LEAF_SLOTS
+        if jobs.len() >= leaf_slots
             || jobs.contains_key(&id)
             || retry.contains_key(&id)
             || old.is_some_and(|c| c.step == step)

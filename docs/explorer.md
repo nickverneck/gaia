@@ -14,6 +14,7 @@ npm ci --prefix web
 scripts/web.sh serve
 # In a second terminal
 scripts/web.sh test
+node web/desktop.mjs
 ```
 
 Open [desktop browser](http://127.0.0.1:8086/) or [IWER](http://127.0.0.1:8086/?iwer). Set `RELEASE=1` to build optimized WASM. `scripts/web.sh build` stages static files only. The debug WASM is about 240 MiB before transfer compression. Tile files are compressed internally. Serve `.json.gz` as binary files without HTTP Content-Encoding to avoid transparent decompression.
@@ -34,7 +35,7 @@ The images are simulation previews. Do not use them for navigation. The [data no
 
 Install `GaiaPlugin::default()` after the host's normal Bevy plugins. The plugin asynchronously installs `Observer` from the package index. The host must move its rig with that observer. `Terrain::sample` and `Terrain::boundary` read full grid samples from resident tiles. Unknown data, an unloaded location or an unsupported datum can return None. The example uses local MSL zero as the rendering reference.
 
-* The index stays resident. The scheduler scans entries each frame and tests Earth horizon and the union of active eye frusta. It prefetches nearby off-screen tiles, prefers the nearest visible tiles and chooses resolution from projected error at the highest eye pixel density. A 64-tile cap can truncate distant scenery. The current index is flat and regional.
+* The index stays resident. The scheduler traverses an ECEF bounding volume hierarchy each frame and tests Earth horizon and the union of active eye frusta. It prefetches nearby off-screen tiles, prefers the nearest visible tiles and chooses resolution from projected error at the highest eye pixel density. A 64-tile cap can truncate distant scenery. The hierarchy culls regional tile groups. Terrain refinement remains per tile.
 * Bevy tasks handle at most three native loads or one browser load concurrently. Dropping a task cancels processing, although an HTTP operation may finish. Browser decoding and geometry use the main thread. A corrupt or absent tile requests its terrain-only counterpart. A backup remains until eviction. A double failure allows retry after ten seconds. Existing geometry remains during LOD rebuilds. Boundaries keep full spacing but interiors can visibly change.
 * The default budgets cover 64 MiB of retained tile structs and 96 MiB of raw mesh vertex/index payload. Bevy bookkeeping, render targets, rounded GPU allocations, temporary jobs, browser memory and transient old buffers are outside those limits. The viewer uses the platform HTTP cache without explicit IndexedDB or OPFS persistence.
 * ECEF-derived transforms use east, up and south axes. The observer shifts origin after 128 m of horizontal motion. Okeanous receives the accumulated phase offset. Its analytical simulation stays uniform and does not yet consume changing bathymetry. Real topobathymetry occludes the sheet. Above roughly 275 m, Okeanous blends distant water to sky color. No static water mesh is added.
@@ -52,7 +53,7 @@ Open `https://YOUR-CERTIFICATE-HOST:8443/` without emulator flags on Steam Frame
 
 ![LOD steps in the near, midrange and distant terrain](lod.png)
 
-## Measurement procedure
+## Initial debug measurement
 
 On the Arch development system the native debug build used Vulkan on NVIDIA RTX 3080 with driver 620.85.02. The 1891 × 1051 screenshot run loaded 64 tiles, 5,904,532 compressed bytes and 395,034 resident geographic triangles. Estimated retained tile structures used 21,801,349 bytes. Raw mesh payload was 16,054,248 bytes. The process reached 692,088 KiB peak RSS via Linux child resource usage and 257 MiB sampled GPU memory via `nvidia-smi` at approximately 250 ms intervals. Buffer capacity, engine allocations and sky and ocean rendering contribute beyond the payload estimates.
 

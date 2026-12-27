@@ -222,7 +222,9 @@ passed 164 tests, failed two and ignored one online test. The failures
 were `bake_without_a_fetch` and `terrain` in devkit/tests/stops.rs.
 Windows expects OS error 3, Linux returns ENOENT 2. The script changes
 only those expectations in a temporary archive. The compiler checkout
-has no tracked modifications. The independent reader passed 15 tests.
+has no tracked modifications. The adjusted temporary suite passed 166
+tests. The one ignored network test passed when run separately. The
+independent reader passed 15 tests. GLB passed 106 with four ignored.
 
 ## Licences and handoff
 

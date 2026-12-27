@@ -2772,6 +2772,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "gaia-compiler",
+ "gaia-core",
+ "serde_json",
+]
+
+[[package]]
+name = "gaia-compiler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "earcutr",
  "flate2",
  "gaia-core",

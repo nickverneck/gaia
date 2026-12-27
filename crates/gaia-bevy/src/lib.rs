@@ -255,6 +255,10 @@ fn remove(commands: &mut Commands, loaded: &mut BTreeMap<usize, Chunk>, id: usiz
 
 /// Recompute priority in the current observer frame. An off-screen margin
 /// prefetches nearby neighbors, but visible tiles always come first.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Bevy injects separate ECS resources and camera queries"
+)]
 fn stream(
     mut commands: Commands,
     server: Res<AssetServer>,

@@ -162,6 +162,10 @@ fn browser_key(key: KeyCode) -> bool {
         .unwrap_or(false)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Bevy injects separate XR, ocean, terrain and input resources"
+)]
 fn navigate(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -377,37 +381,6 @@ fn capture(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ocean_phase_survives_origin_shift() {
-        let delta = DVec2::new(154., -104.);
-        let here = DVec2::new(2.5, -0.75);
-        let before = waves(DVec2::ZERO);
-        let after = waves(delta);
-        for t in [0., 0.25, 616.3] {
-            let a = before.forward(here + delta, t);
-            let b = after.forward(here, t);
-            assert!((a.position.y - b.position.y).abs() < 1e-10);
-            assert!(a.normal.distance(b.normal) < 1e-10);
-        }
-    }
-
-    #[test]
-    fn rebased_tile_transform_matches_direct_projection() {
-        let old = Geo::new(21.2822, -157.865, 0.);
-        let new = old.offset(152., -56., 0.);
-        let tile = old.offset(1300., 600., 0.);
-        let point = tile.offset(-500., -400., 300.);
-        let transform = Transform::from_translation(Vec3::from_array(tile.local(new)))
-            .with_rotation(Quat::from_array(tile.orientation(new)));
-        let relative = transform.transform_point(Vec3::from_array(point.local(tile)));
-        assert!(relative.distance(Vec3::from_array(point.local(new))) < 0.001);
-    }
-}
-
 /// Fixed spatial step for comparing streaming runs. Frame rate is unconstrained
 /// by this test. Wall-clock travel speed therefore depends on the GPU/host.
 #[cfg(not(target_arch = "wasm32"))]
@@ -453,4 +426,35 @@ fn traverse(
         terrain.max_load_seconds * 1000.
     );
     exit.write(AppExit::Success);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ocean_phase_survives_origin_shift() {
+        let delta = DVec2::new(154., -104.);
+        let here = DVec2::new(2.5, -0.75);
+        let before = waves(DVec2::ZERO);
+        let after = waves(delta);
+        for t in [0., 0.25, 616.3] {
+            let a = before.forward(here + delta, t);
+            let b = after.forward(here, t);
+            assert!((a.position.y - b.position.y).abs() < 1e-10);
+            assert!(a.normal.distance(b.normal) < 1e-10);
+        }
+    }
+
+    #[test]
+    fn rebased_tile_transform_matches_direct_projection() {
+        let old = Geo::new(21.2822, -157.865, 0.);
+        let new = old.offset(152., -56., 0.);
+        let tile = old.offset(1300., 600., 0.);
+        let point = tile.offset(-500., -400., 300.);
+        let transform = Transform::from_translation(Vec3::from_array(tile.local(new)))
+            .with_rotation(Quat::from_array(tile.orientation(new)));
+        let relative = transform.transform_point(Vec3::from_array(point.local(tile)));
+        assert!(relative.distance(Vec3::from_array(point.local(new))) < 0.001);
+    }
 }

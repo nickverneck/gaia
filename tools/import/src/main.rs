@@ -103,6 +103,7 @@ fn main() -> Result<()> {
                         road.spans
                             .as_chunks::<4>()
                             .0
+                            .iter()
                             .any(|s| s[0] == k && s[2] as usize <= i && i < s[3] as usize)
                     };
                     if active(2) {

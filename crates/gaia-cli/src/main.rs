@@ -1,4 +1,4 @@
-mod bake;
+use gaia_compiler::{Features, Maritime, Options, StagedRegion};
 mod verify;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -109,12 +109,21 @@ fn main() -> Result<()> {
             ..
         } => {
             let now = Instant::now();
-            bake::run(
+            let region = StagedRegion::open("raw")?;
+            let features = match provider {
+                Provider::Terrabake => Features::TerraBake,
+                Provider::Osm => Features::Osm,
+            };
+            let (y, x) = lat.zip(lon).unwrap_or((21.2822, -157.865));
+            region.compile(
                 dir,
-                matches!(provider, Provider::Terrabake),
-                lat.zip(lon),
-                radius_km,
-                cells,
+                &Maritime::new(&region),
+                Options {
+                    features,
+                    start: Geo::new(y, x, 340.),
+                    radius_km: lat.map(|_| radius_km),
+                    cells,
+                },
             )?;
             println!("bake {:.3}s", now.elapsed().as_secs_f64());
         }
@@ -168,7 +177,7 @@ fn main() -> Result<()> {
                 Command::new("scripts/web.sh").arg("serve").status()?
             } else {
                 Command::new("cargo")
-                    .args(["run", "--locked", "-p", "gaia-bevy"])
+                    .args(["run", "--locked", "--release", "-p", "gaia-bevy"])
                     .status()?
             };
             ensure!(status.success(), "viewer failed");

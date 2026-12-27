@@ -8,3 +8,7 @@ debug = 0
 
 [profile.release]
 opt-level = "s"
+
+# Tile decoding and mesh preparation run for every streamed leaf.
+[profile.release.package.gaia-core]
+opt-level = 3

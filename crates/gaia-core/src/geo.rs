@@ -14,6 +14,49 @@ pub struct Geo {
     pub h: f64,
 }
 
+/// Terms shared by all vertices on a geodetic grid row.
+pub(crate) struct Latitude {
+    sin: f64,
+    cos: f64,
+    radius: f64,
+}
+
+impl Latitude {
+    pub fn new(degrees: f64) -> Self {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        Self {
+            sin,
+            cos,
+            radius: A / (1. - E2 * sin * sin).sqrt(),
+        }
+    }
+
+    pub fn ecef(&self, (y, x): (f64, f64), height: f64) -> DVec3 {
+        let r = (self.radius + height) * self.cos;
+        DVec3::new(r * x, r * y, (self.radius * (1. - E2) + height) * self.sin)
+    }
+}
+
+/// Reuse one f64 tangent frame across all vertices relative to the same origin.
+pub(crate) struct LocalFrame {
+    pivot: DVec3,
+    basis: DMat3,
+}
+
+impl LocalFrame {
+    pub fn new(origin: Geo) -> Self {
+        Self {
+            pivot: origin.ecef(),
+            basis: origin.enu_frame().transpose(),
+        }
+    }
+
+    pub fn local(&self, point: DVec3) -> [f32; 3] {
+        let v = self.basis * (point - self.pivot);
+        [v.x as f32, v.z as f32, -v.y as f32]
+    }
+}
+
 impl Geo {
     /// h is ellipsoid height. See the compiler notes for local sea-level visualization.
     pub fn new(lat: f64, lon: f64, h: f64) -> Self {
@@ -31,14 +74,7 @@ impl Geo {
         self.lat.abs() <= 90. && self.lon.abs() <= 180. && self.h.is_finite()
     }
     pub fn ecef(self) -> DVec3 {
-        let (s, c) = self.lat.to_radians().sin_cos();
-        let (y, x) = self.lon.to_radians().sin_cos();
-        let n = A / (1. - E2 * s * s).sqrt();
-        DVec3::new(
-            (n + self.h) * c * x,
-            (n + self.h) * c * y,
-            (n * (1. - E2) + self.h) * s,
-        )
+        Latitude::new(self.lat).ecef(self.lon.to_radians().sin_cos(), self.h)
     }
     /// For terrestrial and orbital positions. The centre has no unique frame.
     pub fn from_ecef(p: DVec3) -> Option<Self> {
@@ -69,8 +105,7 @@ impl Geo {
         origin.enu_frame().transpose() * (self.ecef() - origin.ecef())
     }
     pub fn local(self, origin: Self) -> [f32; 3] {
-        let v = self.enu(origin);
-        [v.x as f32, v.z as f32, -v.y as f32]
+        LocalFrame::new(origin).local(self.ecef())
     }
     pub fn orientation(self, origin: Self) -> [f32; 4] {
         let eus = |p: Self| {

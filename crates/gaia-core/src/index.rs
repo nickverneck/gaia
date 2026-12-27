@@ -1,6 +1,6 @@
 //! A deterministic, read-only bounding volume hierarchy. Build once per
 //! manifest. ECEF avoids longitude wrap and lets observers share the tree.
-use crate::{Entry, Geo};
+use crate::{Entry, Geo, LocalFrame};
 use glam::DVec3;
 
 #[derive(Debug)]
@@ -76,8 +76,7 @@ impl SpatialIndex {
         mut intersects: impl FnMut([f32; 3], f32) -> bool,
         mut emit: impl FnMut(usize, bool, f64),
     ) {
-        let basis = origin.enu_frame().transpose();
-        let pivot = origin.ecef();
+        let frame = LocalFrame::new(origin);
         let observer = eye.ecef();
         let mut i = 0;
         while i < self.0.len() {
@@ -87,8 +86,7 @@ impl SpatialIndex {
                 i = node.end;
                 continue;
             }
-            let p = basis * (node.center - pivot);
-            let visible = intersects([p.x as f32, p.z as f32, -p.y as f32], node.radius as f32);
+            let visible = intersects(frame.local(node.center), node.radius as f32);
             if !visible && distance > 2.5 * node.radius {
                 i = node.end;
                 continue;

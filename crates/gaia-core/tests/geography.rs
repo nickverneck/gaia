@@ -278,3 +278,40 @@ fn canopy_is_nested_repeatable_and_excludes_water() {
     t.heights.fill(Some(-1.));
     assert!(t.canopy(&mask, 1).is_none());
 }
+
+#[test]
+fn cached_grid_projection_matches_pointwise_enu_across_dateline_and_poles() {
+    for north in [90., 21.25, -89.5] {
+        let mut tile = fixture();
+        tile.features.clear();
+        tile.center = Geo::new(north - 0.25, 180., 25.);
+        tile.bounds = Bounds {
+            north,
+            south: north - 0.5,
+            west: 179.75,
+            east: -179.75,
+        };
+        tile.heights = (0..81).map(|i| Some(i as f32 * 10. - 315.)).collect();
+        tile.heights[40] = None;
+        for step in [1, 2, 4] {
+            let meshes = tile.render_meshes(
+                step,
+                MeshOptions {
+                    drape: true,
+                    coastal: true,
+                    ..Default::default()
+                },
+            );
+            let ground = &meshes[0];
+            assert_eq!(ground.positions.len(), ground.uv.len());
+            assert!(!ground.positions.is_empty());
+            for (&p, &uv) in ground.positions.iter().zip(&ground.uv) {
+                let [x, y] = uv.map(|v| ((260. * v - 2.) / 32.).round() as usize);
+                let h = tile.heights[9 * y + x].unwrap();
+                let node = Geo::new(north - y as f64 / 16., 179.75 + x as f64 / 16., h as f64);
+                let enu = node.enu(tile.center);
+                assert_eq!(p, [enu.x as f32, enu.z as f32, -enu.y as f32]);
+            }
+        }
+    }
+}

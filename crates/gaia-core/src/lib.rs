@@ -175,14 +175,14 @@ pub struct Boundary {
 impl Tile {
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let mut data = Vec::new();
-        flate2::read::GzDecoder::new(bytes)
+        flate2::bufread::GzDecoder::new(bytes)
             .take(32 * 1024 * 1024 + 1)
             .read_to_end(&mut data)
             .map_err(|e| e.to_string())?;
         if data.len() > 32 * 1024 * 1024 {
             return Err("tile too large".into());
         }
-        let t: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        let mut t: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
         if !(1..=1024).contains(&t.cells)
             || t.heights.len() != (t.cells + 1).pow(2)
             || !t.center.valid()
@@ -199,6 +199,18 @@ impl Tile {
             })
         {
             return Err("invalid tile".into());
+        }
+        // JSON arrays have no size hint. Drop the decode buffer before shrinking
+        // their geometric spare capacity for long-lived, read-mostly leaves.
+        drop(data);
+        t.heights.shrink_to_fit();
+        t.features.shrink_to_fit();
+        for f in &mut t.features {
+            f.path.shrink_to_fit();
+            f.roof.shrink_to_fit();
+            f.visuals.shrink_to_fit();
+            f.holes.shrink_to_fit();
+            f.offset_dm.shrink_to_fit();
         }
         Ok(t)
     }

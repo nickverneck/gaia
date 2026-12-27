@@ -65,6 +65,14 @@ impl Tile {
         } else {
             1
         };
+        let frame = LocalFrame::new(self.center);
+        // Exact WGS84 evaluation, with trigonometry once per row and column.
+        let rows: Vec<_> = (0..=n)
+            .map(|y| Latitude::new(self.node(0, y, 0.).lat))
+            .collect();
+        let columns: Vec<_> = (0..=n)
+            .map(|x| self.node(x, 0, 0.).lon.to_radians().sin_cos())
+            .collect();
         let mut ground = Geometry::new(Kind::Terrain);
         let mut lookup = vec![u32::MAX; self.heights.len()];
         let mut vertex = |x: usize, y: usize| -> Option<u32> {
@@ -79,7 +87,7 @@ impl Tile {
                 }
                 ground
                     .positions
-                    .push(self.node(x, y, h as f64).local(self.center));
+                    .push(frame.local(rows[y].ecef(columns[x], h as f64)));
             }
             Some(lookup[i])
         };
@@ -160,6 +168,7 @@ impl Tile {
             }
         }
         let mut batches = BTreeMap::new();
+        let mut path = Vec::new();
         for f in &self.features {
             if (!options.show_all && step > f.max_step) || f.path.len() < 2 || f.kind == Kind::Water
             {
@@ -168,11 +177,8 @@ impl Tile {
             let g = batches
                 .entry(f.kind)
                 .or_insert_with(|| Geometry::new(f.kind));
-            let path: Vec<Vec3> = f
-                .path
-                .iter()
-                .map(|p| Vec3::from(p.local(self.center)))
-                .collect();
+            path.clear();
+            path.extend(f.path.iter().map(|p| Vec3::from(frame.local(p.ecef()))));
             match f.kind {
                 Kind::Building => {
                     // Stable across cuts, streams, LOD transitions and process runs.
@@ -279,6 +285,7 @@ impl Tile {
             return None;
         }
         let mut g = Geometry::new(Kind::Vegetation);
+        let frame = LocalFrame::new(self.center);
         let mut state = (self.center.lat.to_bits() ^ self.center.lon.to_bits().rotate_left(13)) | 1;
         let mut random = || {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -310,7 +317,7 @@ impl Tile {
                 let Some(h) = self.sample(p).filter(|h| *h > 0.5) else {
                     continue;
                 };
-                let base = Vec3::from(Geo { h, ..p }.local(self.center));
+                let base = Vec3::from(frame.local(Geo { h, ..p }.ecef()));
                 let height = 6. + ((seed >> 8) % 60) as f32 * 0.1;
                 let width = height * 0.43;
                 let tint = 0.68 + ((seed >> 16) % 40) as f32 * 0.01;

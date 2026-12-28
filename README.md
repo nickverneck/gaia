@@ -2,7 +2,7 @@
 
 Gaia is a Rust geographic simulation SDK with a working Honolulu coastal example. Stream prepared land, buildings and infrastructure in Bevy. Query elevation, depth and wet/dry conditions without a renderer. Okeanous supplies the moving water. This is a regional prototype for simulation only. Do not use it for navigation.
 
-[Browser scheduling and measurements](docs/browser.md) · [Phase 3 streaming](docs/phase3.md) · [Phase 2 results and comparisons](docs/phase2.md) · [Original baseline](docs/results.md) · [Data and accuracy](docs/data.md) · [TerraBake audit](docs/terrabake.md) · [Design](docs/design.md) · [Controls and XR testing](docs/explorer.md)
+[WebGL2 startup](docs/web-layout.md) · [Browser scheduling and measurements](docs/browser.md) · [Phase 3 streaming](docs/phase3.md) · [Phase 2 results and comparisons](docs/phase2.md) · [Original baseline](docs/results.md) · [Data and accuracy](docs/data.md) · [TerraBake audit](docs/terrabake.md) · [Design](docs/design.md) · [Controls and XR testing](docs/explorer.md)
 
 ![Native Vulkan capture from offshore Honolulu](docs/phase2/full.png)
 
@@ -77,6 +77,7 @@ CARGO_TARGET_DIR=/mnt/games/gaia-build/view/native scripts/desktop.py
 # With the optimized server running in another terminal
 node web/streaming.mjs
 node web/startup.mjs
+GAIA_EXPECT_LINKS=1 node web/pipelines.mjs
 node web/desktop.mjs
 scripts/web.sh test
 ```

@@ -38,7 +38,7 @@ The scheduler accounted for most of the warm startup gain. Holding the scheduler
 | Waikiki cold | 48.2 / 50.6 | 40.5 / 42.4 |
 | Waikiki warm | 43.2 / 45.9 | 42.1 / 49.6 |
 
-Opening all five slots immediately raised the median warm startup maximum to 175.3 ms. A frame trace showed the long gap when the first group of meshes appeared. Staggering the initial requests brought this down to 106.9 ms at a cost of 70 ms in time to ready compared with the unthrottled five-slot build. Warm startup still had a longer maximum than the original build. The next profiling target is first-use material and pipeline creation. The current data cannot attribute those stalls to the GPU alone.
+Opening all five slots immediately raised the median warm startup maximum to 175.3 ms. A frame trace showed the long gap when the first group of meshes appeared. Staggering the initial requests brought this down to 106.9 ms at a cost of 70 ms in time to ready compared with the unthrottled five-slot build. Warm startup still had a longer maximum than the original build. The [follow-up measurements](web-layout.md) isolate first-use program linking and compare the new shared layout. The current data cannot attribute those stalls to the GPU alone.
 
 The final WASM module is 75,426,018 bytes, up from 75,388,224. At warm readiness median WASM linear memory changed from 54.72 to 55.25 MB in Honolulu and from 60.03 to 59.83 MB in Waikiki. This excludes JavaScript and driver memory.
 

@@ -394,8 +394,12 @@ fn report(
     {
         let stats = js_sys::Object::new();
         let [decode, largest, mesh] = terrain.browser_work_ms();
+        let (cpu, gpu) = terrain.resident();
         let _ = js_sys::Reflect::set(&stats, &"depth".into(), &(*depth).into());
         for (key, value) in [
+            ("cpuPayload", cpu as f64),
+            ("gpuPayload", gpu as f64),
+            ("batches", terrain.resident_batches() as f64),
             ("decodeMs", decode),
             ("largestDecodeMs", largest),
             ("meshMs", mesh),

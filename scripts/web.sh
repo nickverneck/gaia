@@ -12,6 +12,7 @@ target=wasm32-unknown-unknown
 flags=()
 export PROFILE=debug
 if [[ -n ${RELEASE:-} ]]; then flags=(--release); PROFILE=release; fi
+if [[ ${GAIA_SHARED_LAYOUT:-1} == 0 ]]; then flags+=(--no-default-features); fi
 cargo build --locked -p gaia-bevy --target "$target" "${flags[@]}"
 mkdir -p web/pkg/xr
 python3 - <<'PY'

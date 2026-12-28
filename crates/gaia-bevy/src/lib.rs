@@ -346,17 +346,31 @@ fn palette(kind: Kind, debug: bool, step: usize) -> Color {
 struct Batch {
     mesh: Mesh,
     class: Kind,
+    facade: bool,
     bytes: usize,
     triangles: usize,
 }
 impl From<Geometry> for Batch {
     fn from(g: Geometry) -> Self {
+        Self::pack(
+            g,
+            cfg!(all(target_arch = "wasm32", feature = "shared-web-layout")),
+        )
+    }
+}
+
+impl Batch {
+    fn pack(mut g: Geometry, shared_layout: bool) -> Self {
+        // WebGL links a new PBR program for each combination of optional
+        // attributes. Keep material intent separate from the shared layout.
+        let facade = g.class == Kind::Building && !g.uv.is_empty();
         let count = g.positions.len();
+        if shared_layout && g.uv.is_empty() && count > 0 {
+            // These materials have no texture. Give the UV encoder a unit range.
+            g.uv.resize(count, [0.; 2]);
+            g.uv[0] = [1.; 2];
+        }
         let triangles = g.indices.len() / 3;
-        let bytes = count * 16
-            + g.color.len() * 4
-            + g.uv.len() * 8
-            + g.indices.len() * if count <= 65535 { 2 } else { 4 };
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
@@ -366,17 +380,32 @@ impl From<Geometry> for Batch {
         mesh.compress_normals().expect("Gaia Float32x3 normals");
         if !g.uv.is_empty() {
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, g.uv);
+            if shared_layout {
+                mesh.compress_uv0()
+                    .expect("Gaia Float32x2 texture coordinates");
+            }
         }
         if !g.color.is_empty() {
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, g.color);
             mesh.quantize_colors(bevy::mesh::AttributeQuantization::Unorm8)
                 .expect("Gaia Float32x4 colors");
+        } else if shared_layout {
+            // White leaves the material and imagery unchanged. Allocate packed
+            // bytes directly, avoiding a temporary float color per vertex.
+            let mut attr = Mesh::ATTRIBUTE_COLOR;
+            attr.format = bevy::render::render_resource::VertexFormat::Unorm8x4;
+            mesh.insert_attribute(
+                attr,
+                bevy::mesh::VertexAttributeValues::Unorm8x4(vec![[255; 4]; count]),
+            );
         }
         mesh.insert_indices(Indices::U32(g.indices));
         mesh.compress_indices();
+        let bytes = mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len();
         Self {
             mesh,
             class: g.class,
+            facade,
             triangles,
             bytes,
         }
@@ -408,10 +437,7 @@ fn upload(
         chunk.gpu += g.bytes;
         chunk.triangles += g.triangles;
         let mesh = g.mesh;
-        let texture = match g.class {
-            Kind::Building if mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0) => Some(facade.clone()),
-            _ => None,
-        };
+        let texture = g.facade.then(|| facade.clone());
         let material = StandardMaterial {
             base_color: if texture.is_some() {
                 Color::WHITE
@@ -741,5 +767,83 @@ fn stream(
             time.elapsed_secs_f64(),
         );
         *bytes_read += parents.transferred - before;
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use bevy::mesh::VertexAttributeValues;
+
+    fn triangle(class: Kind, textured: bool, colored: bool) -> Geometry {
+        Geometry {
+            class,
+            positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]],
+            normals: vec![[0., 1., 0.]; 3],
+            indices: vec![0, 2, 1],
+            uv: if textured {
+                vec![[0., 0.], [0.25, 1.5], [12., 9.]]
+            } else {
+                vec![]
+            },
+            color: if colored {
+                vec![[1., 0., 0., 1.]; 3]
+            } else {
+                vec![]
+            },
+        }
+    }
+
+    #[test]
+    fn web_layout_preserves_material_intent_and_geometry() {
+        for (kind, textured, colored) in [
+            (Kind::Road, false, false),
+            (Kind::Building, false, false),
+            (Kind::Terrain, true, false),
+            (Kind::Vegetation, false, true),
+            (Kind::Building, true, true),
+        ] {
+            let compact = Batch::pack(triangle(kind, textured, colored), false);
+            let web = Batch::pack(triangle(kind, textured, colored), true);
+            assert_eq!(web.facade, kind == Kind::Building && textured);
+            assert_eq!(web.facade, compact.facade);
+            assert_eq!(web.bytes, 3 * 24 + 6);
+            let stride = 16 + usize::from(textured) * 8 + usize::from(colored) * 4;
+            assert_eq!(compact.bytes, 3 * stride + 6);
+            assert_eq!(
+                web.mesh.get_index_buffer_bytes(),
+                compact.mesh.get_index_buffer_bytes()
+            );
+            for attr in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
+                assert_eq!(web.mesh.attribute(attr), compact.mesh.attribute(attr));
+            }
+            let Some(VertexAttributeValues::Unorm8x4(colors)) =
+                web.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("expected packed colors");
+            };
+            assert_eq!(
+                *colors,
+                [if colored { [255, 0, 0, 255] } else { [255; 4] }; 3]
+            );
+            let Some(VertexAttributeValues::Unorm16x2(uv)) =
+                web.mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("expected packed UVs");
+            };
+            let range = web.mesh.final_uv_ranges[0].unwrap();
+            if textured {
+                // Facades repeat beyond [0,1]. A clamped UV would lose entire floors.
+                let extent = range.max - range.min;
+                let decoded = range.min + extent * Vec2::from_array(uv[1].map(f32::from)) / 65535.;
+                assert!(
+                    (decoded - Vec2::new(0.25, 1.5))
+                        .abs()
+                        .cmple(extent / 65535.)
+                        .all()
+                );
+                assert_eq!(range.max, Vec2::new(12., 9.));
+            }
+        }
     }
 }

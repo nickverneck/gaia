@@ -8,6 +8,10 @@ publish = false
 name = "gaia-bevy"
 path = "src/main.rs"
 
+[features]
+default = ["shared-web-layout"]
+shared-web-layout = []
+
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = ["bevy_pbr", "png", "bevy_gltf"] }
 bevy_wxr = { git = "https://github.com/nickverneck/bevy_oxr.git", rev = "890e5faafc80789cfa264511290ce2c6eb981717" }

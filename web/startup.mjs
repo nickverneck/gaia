@@ -50,7 +50,10 @@ try {
       await page.waitForFunction((lat) => {
         const s = samples.at(-1);
         return (
-          s?.idle && s.here.includes(lat) && /64 tiles/.test(s.here) && s.loads > (window.jump?.loads || 0)
+          s?.idle &&
+          s.here.includes(lat) &&
+          /64 tiles/.test(s.here) &&
+          s.loads > (window.jump?.loads || 0)
         );
       }, lat);
       const result = await page.evaluate(() => {
@@ -66,7 +69,8 @@ try {
           return [hit.length, Math.round(Math.max(...hit.map((r) => r.responseEnd)) - start)];
         };
         const frames = samples.slice(1).map((s, i) => s.ms - samples[i].ms);
-        const percentile = (items, p) => items.sort((a, b) => a - b)[Math.ceil(items.length * p) - 1];
+        const percentile = (items, p) =>
+          items.sort((a, b) => a - b)[Math.ceil(items.length * p) - 1];
         const elapsed = (s) => Math.round(s.ms - start);
         const full = samples.find((s) => s.loads === end.loads && !s.pendingTerrain);
         const sum = (key) => samples.reduce((s, x) => s + x[key], 0);
@@ -102,6 +106,9 @@ try {
           failures: end.detailFailures,
           depth: end.depth,
           status: end.here,
+          cpuPayload: end.cpuPayload,
+          gpuPayload: end.gpuPayload,
+          batches: end.batches,
           wasmBytes: gaiaMemoryBytes(),
         };
       });
